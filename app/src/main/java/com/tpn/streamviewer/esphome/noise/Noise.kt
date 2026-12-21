@@ -29,16 +29,37 @@ object NoiseReject {
 internal object ChaChaPoly {
     const val KEY_SIZE = 32
     const val TAG_SIZE = 16
+    private const val NONCE_SIZE = 12
+
+    // The JDK knows the first name; Android knows the second (and may know both).
+    private val transformations = listOf("ChaCha20-Poly1305", "ChaCha20/Poly1305/NoPadding")
+
+    private val transformation: String by lazy {
+        transformations.firstOrNull { works(it) }
+            ?: throw IllegalStateException("This platform has no ChaCha20-Poly1305")
+    }
+
+    private fun works(name: String): Boolean = try {
+        val probe = Cipher.getInstance(name)
+        probe.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(ByteArray(KEY_SIZE), "ChaCha20"),
+            IvParameterSpec(ByteArray(NONCE_SIZE))
+        )
+        probe.doFinal(ByteArray(0)).size == TAG_SIZE
+    } catch (e: GeneralSecurityException) {
+        false
+    }
 
     private fun nonce(counter: Long): ByteArray {
-        val n = ByteArray(12)
+        val n = ByteArray(NONCE_SIZE)
         for (i in 0 until 8) n[4 + i] = (counter ushr (8 * i)).toByte()
         return n
     }
 
     private fun cipher(mode: Int, key: ByteArray, counter: Long, ad: ByteArray): Cipher {
         // A new Cipher each time: the platform refuses to reuse a key and nonce on one instance.
-        val cipher = Cipher.getInstance("ChaCha20-Poly1305")
+        val cipher = Cipher.getInstance(transformation)
         cipher.init(mode, SecretKeySpec(key, "ChaCha20"), IvParameterSpec(nonce(counter)))
         if (ad.isNotEmpty()) cipher.updateAAD(ad)
         return cipher
@@ -49,8 +70,10 @@ internal object ChaChaPoly {
 
     fun decrypt(key: ByteArray, counter: Long, ad: ByteArray, ciphertext: ByteArray): ByteArray {
         if (ciphertext.size < TAG_SIZE) throw NoiseException("Ciphertext is too short", NoiseReject.MAC_FAILURE)
+        // Built outside the try: a platform without the cipher is not a wrong key.
+        val cipher = cipher(Cipher.DECRYPT_MODE, key, counter, ad)
         try {
-            return cipher(Cipher.DECRYPT_MODE, key, counter, ad).doFinal(ciphertext)
+            return cipher.doFinal(ciphertext)
         } catch (e: GeneralSecurityException) {
             throw NoiseException("Decryption failed", NoiseReject.MAC_FAILURE)
         }
