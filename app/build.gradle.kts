@@ -76,7 +76,7 @@ android {
 
     defaultConfig {
         applicationId = "com.tpn.streamviewer"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
