@@ -178,7 +178,7 @@ class StreamViewerService : Service() {
                 identity,
                 port,
                 EsphomeServer.Limits(allowPlaintext = BuildConfig.DEBUG),
-                LiveHomeBackend { ServerHolder.server?.homeBackend() },
+                LiveHomeBackend({ ServerHolder.server?.homeBackend() }, ScreenPower(applicationContext)),
                 noiseKey = { keys.key() }
             ) { Log.i("EsphomeServer", it) }
         }

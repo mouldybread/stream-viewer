@@ -48,6 +48,8 @@ data class HomeState(
     val playingNow: String = "",
     val tourActive: Boolean = false,
     val screenOpen: Boolean = false,
+    /** Whether the device screen is on (PowerManager.isInteractive). Filled in by LiveHomeBackend. */
+    val screenOn: Boolean = true,
     val protocol: String = "",
     val burnIn: Boolean = true,
     val lowPower: Boolean = false,
@@ -98,6 +100,9 @@ interface HomeBackend {
 
     /** Plays the saved camera with this stream name, with the protocol saved for it (CP5). */
     fun showCamera(streamName: String) {}
+
+    /** Turns the device screen on or off. The default does nothing. */
+    fun setScreen(on: Boolean) {}
 }
 
 /** One entity: how it is listed, what state it reports, and which command it accepts. */
@@ -257,6 +262,7 @@ object HomeEntities {
         return listOf(
             ButtonEntity("stop", "Stop playback") { backend.stop() },
             SwitchEntity("tour", "Tour", read = { it.tourActive }) { setTour(backend, it) },
+            SwitchEntity("screen_power", "Screen power", read = { it.screenOn }) { backend.setScreen(it) },
             SwitchEntity("burn_in", "Burn-in protection", config, { it.burnIn }) { backend.setBurnIn(it) },
             SwitchEntity("low_power", "Low-power mode", config, { it.lowPower }) { backend.setLowPower(it) },
             SelectEntity("player", "Player", config, backend.playerIds(), { it.player }) { backend.setPlayer(it) },
