@@ -11,7 +11,7 @@ activity = "1.8.0"
 constraintlayout = "2.2.2"
 webkit = "1.12.1"
 nanohttpd = "2.3.1"
-orgJson = "20260814"
+orgJson = "20261213"
 media3 = "1.11.1"
 
 [libraries]
