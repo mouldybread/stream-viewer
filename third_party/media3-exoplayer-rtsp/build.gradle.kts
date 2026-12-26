@@ -10,7 +10,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        minSdk = 29
+        // Media3 1.11.1's own minSdk, not the app's: a library may not ask for more than the app.
+        minSdk = 23
     }
 
     compileOptions {
