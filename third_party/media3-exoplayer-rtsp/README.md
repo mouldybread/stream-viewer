@@ -3,7 +3,7 @@
 This module replaces the `androidx.media3:media3-exoplayer-rtsp` artifact. It is the RTSP module of
 [androidx/media](https://github.com/androidx/media) at tag `1.11.1` (commit
 `8c6678b657ede1e7883fc164ef73ed483c7796c3`, folder `libraries/exoplayer_rtsp/src/main`), Apache
-License 2.0 (`LICENSE`), with two fixes that no Media3 release had when it was copied (December
+License 2.0 (`LICENSE`), with three fixes that no Media3 release had when it was copied (December
 2026). Everything else in Media3 still comes from the released artifacts, at the `media3` version in
 `gradle/libs.versions.toml`, which must stay 1.11.1 while this module exists.
 
@@ -28,19 +28,26 @@ License 2.0 (`LICENSE`), with two fixes that no Media3 release had when it was c
    first frame (`Media3Player.catchUp`) needs this fix: without it, nearly every camera switch froze
    on its first frame.
 
-`src/test/.../StreamViewerPatchesTest.java` covers the wrap-around fix. The seek fix is covered by
-playing a camera on a device (see Checking below).
+3. **Seeking inside the buffer with a track turned off** (`RtspMediaPeriod.seekInsideBufferUs`).
+   Not fixed upstream (`main`, December 2026). The check included tracks that are not selected.
+   Stream Viewer turns audio off, so the audio queue is empty, the check failed, and the catch-up
+   seek became an RTSP PLAY request. On a camera with audio served by go2rtc the picture then
+   stayed on its first frame.
+
+`src/test/.../StreamViewerPatchesTest.java` covers the wrap-around fix. The seek fixes are covered
+by playing a camera on a device (see Checking below).
 
 ## When to remove this module
 
 Check when Media3 publishes a new release (Media3's
 [releases](https://github.com/androidx/media/releases) and `RELEASENOTES.md`; Dependabot does not
-offer Media3 updates while this module exists). The module can go when a stable release has both:
+offer Media3 updates while this module exists). The module can go when a stable release has all of:
 
 - the wrap-around fix: the RTSP extension notes mention #3621, or `calculateSequenceNumberShift`
   in `RtpPacketReorderingQueue.java` no longer adds `RtpPacket.MAX_SEQUENCE_NUMBER`;
 - the seek fix: in `RtspMediaPeriod.seekToUs`, `requestedSeekPositionUs = positionUs` comes after
-  the `seekInsideBufferUs` check, not before it (true from 1.12.0-rc02).
+  the `seekInsideBufferUs` check, not before it (true from 1.12.0-rc02);
+- the turned-off track fix: `seekInsideBufferUs` skips tracks that are not loading.
 
 Then:
 
@@ -54,7 +61,7 @@ Then:
    `kotlin-annotations-jvm` and `android-library` catalog entries if nothing else uses them.
 4. Run the checks below.
 
-If Media3 has to move to a new version before both fixes are released, copy that version's
+If Media3 has to move to a new version before all the fixes are released, copy that version's
 `libraries/exoplayer_rtsp/src/main` again, apply `patches/stream-viewer.patch` (fix up by hand if it
 no longer applies) and update the version, commit and dates in this file.
 
@@ -63,5 +70,6 @@ no longer applies) and update the version, commit and dates in this file.
 - `./gradlew :media3-exoplayer-rtsp:testDebugUnitTest :app:testDebugUnitTest`
 - On a device with the `SV-PERF` logs (`docs/design/playback.md`): switch cameras about 30 times;
   every switch logs `catchUp` and then frames with growing `ptsMs`, never a stall after the seek.
+  Include a camera that has an audio track.
 - Play one camera of at least 4 Mbit/s for 15 minutes: no `unexpected sequence number` warning and
   no `frameGap` or `rebufferStart` lines.

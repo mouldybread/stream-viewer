@@ -465,6 +465,11 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    */
   private boolean seekInsideBufferUs(long positionUs) {
     for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
+      // Stream Viewer patch: a track that is not selected (audio, which the app turns off) never
+      // gets samples, so checking it fails every in-buffer seek and sends an RTSP PLAY instead.
+      if (rtspLoaderWrappers.get(i).canceled) {
+        continue;
+      }
       SampleQueue sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
       if (!sampleQueue.seekTo(positionUs, /* allowTimeBeyondBuffer= */ loadingFinished)) {
         return false;
