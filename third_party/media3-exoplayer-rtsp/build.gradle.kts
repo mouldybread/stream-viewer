@@ -1,4 +1,4 @@
-// Media3's RTSP module (androidx/media, tag 1.11.1) with two fixes that are not in a Media3
+// Media3's RTSP module (androidx/media, tag 1.11.1) with three fixes that are not in a Media3
 // release yet. It replaces the media3-exoplayer-rtsp artifact. Why, what changed and when to
 // remove it: README.md in this folder.
 plugins {
