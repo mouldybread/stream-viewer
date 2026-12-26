@@ -19,7 +19,7 @@ The saved `player` is set with `POST /api/settings` (or the settings screen when
 2. If the preferred player is Media3 and it failed for this camera in the last 30 minutes, the camera uses the WebView.
 3. The WebView is never skipped, so every camera always has a player.
 
-One exhausted start sequence of Media3 counts as one failure. A start sequence is 3 failed tries in a row, 5 s and 10 s apart (the shared backoff). A stall of more than 15 s in buffering counts as a failure too. After a failure the controller plays the same stream again and the selector sends it to the WebView. After 30 minutes the next start of that camera tries Media3 again. A picture from Media3 clears its failures.
+One exhausted start sequence of Media3 counts as one failure. A start sequence is 3 failed tries in a row, 5 s and 10 s apart (the shared backoff). A stall of more than 15 s in buffering counts as a failure too, and so does a picture that stops: once Media3 is playing, no new frame for 5 s is a failure (`frozen`), whatever the player state. After a failure the controller plays the same stream again and the selector sends it to the WebView. After 30 minutes the next start of that camera tries Media3 again. A picture from Media3 clears its failures.
 
 ## Layers on the screen
 
@@ -28,7 +28,7 @@ One exhausted start sequence of Media3 counts as one failure. A start sequence i
 - Starting Media3 loads an empty page into the WebView (this closes the stream page's WebSocket and cancels its timers), hides the WebView and shows the `SurfaceView`.
 - A switch from one Media3 camera to another keeps the last frame on the `SurfaceView` until the new camera draws its first frame; the black status overlay is not shown. It covers the screen only when Media3 starts from the WebView, or when the new camera backs off or fails, so a frozen frame never passes for live video.
 - Media3 counts a camera as playing at its first rendered frame (`onRenderedFirstFrame`), not at `STATE_READY`.
-- The RTSP clock starts at 0, but the first frame that can be decoded is the next keyframe, which can be up to one keyframe interval later. Right after that frame is drawn, Media3 seeks once to its time (only when it is at least 100 ms ahead). The frame is already buffered, so no RTSP request is sent; without the seek, the frame would stay frozen until the clock caught up, and the camera would play that much behind live. The in-buffer seek needs a fix in Media3's RTSP code that 1.11.x lacks (without it the player stalls after the seek), so the app uses a patched copy of the RTSP module: `third_party/media3-exoplayer-rtsp`, whose README says why and when to drop it.
+- The app uses a patched copy of Media3's RTSP module, `third_party/media3-exoplayer-rtsp`, for the RTP sequence wrap-around fix; its README says why and when to drop it. The app does not seek after the first frame: a seek right after the first frame froze some cameras on that frame (a 2688×1520 H.264 camera on a Chromecast with Google TV).
 - Stopping Media3 hides the `SurfaceView` and shows the WebView. `PlaybackStopper`, the launch-intent path and the WebView play path all do this through `PlayerController.cancelPendingWork()` or `NativePlayback.stop()`.
 - A burn-in blank is a blank page in the WebView. `BurnInController` stops Media3 first so the blank is what shows; the restore plays the stream again.
 - `onPause` frees the decoder (`NativePlayback.suspend()`) and `onResume` starts the same stream again.
