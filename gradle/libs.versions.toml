@@ -15,7 +15,7 @@ orgJson = "20260814"
 # media3 is pinned while third_party/media3-exoplayer-rtsp exists: the module is Media3 1.11.1's
 # RTSP code with two fixes and must match this version. See that module's README before changing.
 media3 = "1.11.1"
-androidxAnnotation = "1.8.1"
+androidxAnnotation = "1.11.0"
 errorproneAnnotations = "2.15.0"
 checkerQual = "3.49.0"
 kotlinAnnotationsJvm = "1.9.25"
