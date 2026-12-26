@@ -1,0 +1,77 @@
+diff -ru java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
+--- a/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
++++ b/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
+@@ -336,7 +336,8 @@
+         return;
+       }
+       // Check that this packet is in the sequence of the previous packet.
+-      int expectedSequenceNumber = (previousSequenceNumber + 1) % RtpPacket.MAX_SEQUENCE_NUMBER;
++      // Stream Viewer patch (androidx/media#3621, upstream commit f301528): wrap at 65536.
++      int expectedSequenceNumber = RtpPacket.getNextSequenceNumber(previousSequenceNumber);
+       if (packetSequenceNumber != expectedSequenceNumber) {
+         isCurrentAccessUnitCorrupted = true;
+         Log.w(
+diff -ru java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
+--- a/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
++++ b/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
+@@ -17,8 +17,6 @@
+ package androidx.media3.exoplayer.rtsp;
+ 
+ import static java.lang.Math.abs;
+-import static java.lang.Math.max;
+-import static java.lang.Math.min;
+ 
+ import androidx.annotation.GuardedBy;
+ import androidx.annotation.Nullable;
+@@ -176,21 +174,9 @@
+    *     means that {@code sequenceNumber} is logically before {@code previousSequenceNumber}.
+    */
+   private static int calculateSequenceNumberShift(int sequenceNumber, int previousSequenceNumber) {
+-    int sequenceShift = sequenceNumber - previousSequenceNumber;
+-    if (abs(sequenceShift) > MAX_SEQUENCE_LEAP_ALLOWED) {
+-      int shift =
+-          min(sequenceNumber, previousSequenceNumber)
+-              - max(sequenceNumber, previousSequenceNumber)
+-              + RtpPacket.MAX_SEQUENCE_NUMBER;
+-      // Check whether this is actually an wrap-over. For example, it is a wrap around if receiving
+-      // 65500 (prevSequenceNumber) after 1 (sequenceNumber); but it is not when prevSequenceNumber
+-      // is 30000.
+-      if (shift < MAX_SEQUENCE_LEAP_ALLOWED) {
+-        return sequenceNumber < previousSequenceNumber
+-            ? /* receiving 65000 (curr) then 1 (prev) */ shift
+-            : /* receiving 1 (curr) then 65500 (prev) */ -shift;
+-      }
+-    }
+-    return sequenceShift;
++    // Stream Viewer patch (androidx/media#3621, upstream commit f301528): the signed 16-bit
++    // difference is the shortest modular shift across the 0xFFFF -> 0 wrap-around. The old code
++    // added 65535 instead of 65536, so packet 0 after 65535 was dropped at every wrap.
++    return (short) (sequenceNumber - previousSequenceNumber);
+   }
+ }
+diff -ru java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
+--- a/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
++++ b/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
+@@ -286,9 +286,13 @@
+     }
+ 
+     discardBuffer(positionUs, /* toKeyframe= */ false);
+-    requestedSeekPositionUs = positionUs;
+ 
++    // Stream Viewer patch (as in Media3 1.12.0-rc02 and main): requestedSeekPositionUs is only set
++    // for seeks that need an RTSP PLAY. Set before an in-buffer seek, it was never cleared (only a
++    // PLAY response clears it), so getBufferedPositionUs() stayed at the seek position and the
++    // player buffered forever.
+     if (isSeekPending()) {
++      requestedSeekPositionUs = positionUs;
+       switch (rtspClient.getState()) {
+         case RtspClient.RTSP_STATE_READY:
+           // PLAY request is sent, yet to receive the response. requestedSeekPositionUs stores the
+@@ -312,6 +316,7 @@
+       return positionUs;
+     }
+ 
++    requestedSeekPositionUs = positionUs;
+     pendingSeekPositionUs = positionUs;
+ 
+     if (loadingFinished) {

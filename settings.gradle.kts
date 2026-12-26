@@ -24,3 +24,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "StreamViewer"
 include(":app")
+// Media3 RTSP with fixes not yet released; see third_party/media3-exoplayer-rtsp/README.md.
+include(":media3-exoplayer-rtsp")
+project(":media3-exoplayer-rtsp").projectDir = file("third_party/media3-exoplayer-rtsp")

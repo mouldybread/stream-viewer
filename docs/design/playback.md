@@ -26,6 +26,9 @@ One exhausted start sequence of Media3 counts as one failure. A start sequence i
 `activity_main.xml` stacks the WebView, a `SurfaceView` for Media3, the status overlay and the text views. Exactly one of the WebView and the `SurfaceView` is visible.
 
 - Starting Media3 loads an empty page into the WebView (this closes the stream page's WebSocket and cancels its timers), hides the WebView and shows the `SurfaceView`.
+- A switch from one Media3 camera to another keeps the last frame on the `SurfaceView` until the new camera draws its first frame; the black status overlay is not shown. It covers the screen only when Media3 starts from the WebView, or when the new camera backs off or fails, so a frozen frame never passes for live video.
+- Media3 counts a camera as playing at its first rendered frame (`onRenderedFirstFrame`), not at `STATE_READY`.
+- The RTSP clock starts at 0, but the first frame that can be decoded is the next keyframe, which can be up to one keyframe interval later. Right after that frame is drawn, Media3 seeks once to its time (only when it is at least 100 ms ahead). The frame is already buffered, so no RTSP request is sent; without the seek, the frame would stay frozen until the clock caught up, and the camera would play that much behind live. The in-buffer seek needs a fix in Media3's RTSP code that 1.11.x lacks (without it the player stalls after the seek), so the app uses a patched copy of the RTSP module: `third_party/media3-exoplayer-rtsp`, whose README says why and when to drop it.
 - Stopping Media3 hides the `SurfaceView` and shows the WebView. `PlaybackStopper`, the launch-intent path and the WebView play path all do this through `PlayerController.cancelPendingWork()` or `NativePlayback.stop()`.
 - A burn-in blank is a blank page in the WebView. `BurnInController` stops Media3 first so the blank is what shows; the restore plays the stream again.
 - `onPause` frees the decoder (`NativePlayback.suspend()`) and `onResume` starts the same stream again.
@@ -66,10 +69,15 @@ The SDP offer keeps Constrained Baseline H.264 (`profile-level-id` starting `42e
 
 The server thread reads a snapshot. Media3's snapshot is refreshed every 2 seconds on the main thread, and the page's numbers are stored when the page sends them. The server never calls a player directly.
 
+## Timing logs
+
+The logcat tag `SV-PERF` has one line per playback event, for measurements on a device (`adb logcat -v monotonic -s SV-PERF:I`). Each line has `ev`, the monotonic time `t` in ms, the `switch` number and `sinceInput` (ms since the play request). Events: `input`, `execute`, `released`, `prepare`, `ready`, `firstFrame`, `overlayShown`, `overlayHidden`, `failure`, `rebufferStart` and `rebufferEnd` (with `durationMs`), `dropped` (as Media3 reports them), `frame` for the first 8 frames of a session (`ptsMs`, `gapMs`) and `frameGap` for any later gap of more than 150 ms between two frames sent to the surface. Nothing else runs per frame.
+
 ## What is not done
 
 - A per-camera `player` setting.
 - An RTSP port setting. The port is 8554, go2rtc's default.
 - Sub-stream selection and the effect of `lowPower`.
 - Telling the stream page to retry instead of reloading it when the watchdog steps in, and a fallback from MSE back to WebRTC.
+- Going back to the released Media3 RTSP artifact. It waits for a Media3 release with the sequence wrap-around fix (androidx/media#3621) and the in-buffer seek fix; `third_party/media3-exoplayer-rtsp/README.md` has the check and the steps.
 - Tuning of the Media3 buffers. The values in `Media3Player` (0.5 s minimum, 1.5 s maximum) come from reasoning, not measurement.
