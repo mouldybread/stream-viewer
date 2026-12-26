@@ -14,15 +14,18 @@ name: PR
 #
 # Pull requests into feature/esphome-integration (#42) run the same checks as pull requests into
 # main, except the emulator tests (about 40 minutes per API level): those run only for pull
-# requests into main and for pushes to main. The gate accepts the skipped emulator job when the
-# base is not main. Remove that branch from the list, and the base check from the emulator job and
+# requests into main. The gate accepts the skipped emulator job when the base is not main. Remove that branch from the list, and the base check from the emulator job and
 # the gate, when the integration branch has been merged.
 #
 # Docs-only pull requests skip every job except `Detect docs-only changes` and `PR gate`. Docs
 # only means every changed file is under docs/, is a Markdown file in the repository root, or is
 # exactly LICENSE. The skip is at job level, and the gate accepts it only when the detection job
 # says docs-only: if detection fails, or any other file changed, a skipped job fails the gate.
-# Pushes to main always run everything.
+# Pushes to main run the build, unit tests and CodeQL only: the `main protection` ruleset requires a
+# pull request that is up to date and has passed `PR gate`, so the web and emulator tests have
+# already run on the same code. The build and CodeQL stay because pull requests read the Gradle
+# cache and the code scanning baseline that main writes. A direct push by someone who can bypass
+# the ruleset gets no web or emulator tests.
 
 on:
   pull_request:
@@ -144,7 +147,7 @@ jobs:
   web-tests:
     name: Web and API tests
     needs: changes
-    if: ${{ needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -165,14 +168,14 @@ jobs:
   # playback-test.sh runs against a fake go2rtc on the runner (mediamtx and ffmpeg) and checks the
   # Media3 player, the tour and an unplugged camera. See docs/design/emulator-tests.md.
   #
-  # It runs for pull requests into main and for pushes to main. Pull requests into
+  # It runs for pull requests into main, not for pushes to main. Pull requests into
   # feature/esphome-integration skip it, and the gate accepts that. The ESPHome checkpoints that
   # need a real Android (the mDNS record, CP7, and the server switched on, CP8) are tested by
   # opening a pull request from the integration branch into main.
   emulator:
     name: Emulator tests (API ${{ matrix.api-level }})
     needs: [changes, build]
-    if: ${{ needs.changes.outputs.docs_only != 'true' && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
+    if: ${{ needs.changes.outputs.docs_only != 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:

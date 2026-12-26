@@ -20,7 +20,8 @@ release. You read the generated notes and publish the draft yourself.
    produce a release that existing installs refuse to update to.
 3. **Tag ruleset** (Settings > Rules > Rulesets): target tags `v*`, restrict updates and deletions, so
    a published tag cannot move.
-4. **Branch ruleset** `Protect main`: require a pull request and the `PR gate` check.
+4. **Branch ruleset** `main protection`: require a pull request and the `PR gate` check, with the branch up to
+   date. Pushes to `main` skip the web and emulator tests because of this rule.
 5. **Dependency graph** enabled (Settings > Advanced Security), for dependency review.
 
 ## Version rules

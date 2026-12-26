@@ -1,6 +1,6 @@
 # Emulator tests
 
-The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an Android TV emulator (API 29 and API 34, `android-tv`, x86, KVM) and runs `scripts/ci/run-emulator-tests.sh`. That script runs four test scripts one after the other and fails if any of them fails, so one red script does not hide the others. `PR gate` needs both API levels.
+The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an Android TV emulator (API 29 and API 34, `android-tv`, x86, KVM) and runs `scripts/ci/run-emulator-tests.sh`. That script runs four test scripts one after the other and fails if any of them fails, so one red script does not hide the others. `PR gate` needs both API levels. It runs for pull requests into `main`, not again after the merge.
 
 | Script | Needs | Covers |
 |---|---|---|
