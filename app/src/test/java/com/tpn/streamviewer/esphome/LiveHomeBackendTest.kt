@@ -61,4 +61,32 @@ class LiveHomeBackendTest {
         assertEquals(listOf("stop"), first.calls.toList())
         assertEquals(listOf("stop"), second.calls.toList())
     }
+
+    private class FakeScreen(var admin: Boolean, var on: Boolean) : ScreenControl {
+        val set = mutableListOf<Boolean>()
+        override fun available(): Boolean = admin
+        override fun isOn(): Boolean = on
+        override fun set(on: Boolean) {
+            set.add(on)
+        }
+    }
+
+    @Test
+    fun `the Screen power switch is offered only while the screen can be switched off`() {
+        val screen = FakeScreen(admin = false, on = true)
+        val live = LiveHomeBackend(screen) { FakeHomeBackend() }
+        assertEquals(false, live.screenPowerAvailable())
+        screen.admin = true
+        assertEquals(true, live.screenPowerAvailable())
+        assertEquals(false, LiveHomeBackend { FakeHomeBackend() }.screenPowerAvailable())
+    }
+
+    @Test
+    fun `the screen state and commands go to the screen`() {
+        val screen = FakeScreen(admin = true, on = false)
+        val live = LiveHomeBackend(screen) { null }
+        assertEquals(false, live.readState().screenOn)
+        live.setScreen(true)
+        assertEquals(listOf(true), screen.set)
+    }
 }

@@ -4,16 +4,16 @@ import com.tpn.streamviewer.esphome.entities.CameraInfo
 import com.tpn.streamviewer.esphome.entities.HomeBackend
 import com.tpn.streamviewer.esphome.entities.HomeState
 import com.tpn.streamviewer.player.PlayerKind
-import com.tpn.streamviewer.service.ScreenPower
 
 /**
  * The backend the ESPHome server uses. It asks [current] for the web server's backend every time,
  * so the ESPHome server and the web server can restart separately. While there is no web server it
- * reports the default state and ignores every command.
+ * reports the default state and ignores every command. [screen] is the device screen; without it,
+ * or while it cannot be switched off, there is no Screen power switch.
  */
 class LiveHomeBackend(
-    private val current: () -> HomeBackend?,
-    private val screen: ScreenPower? = null
+    private val screen: ScreenControl? = null,
+    private val current: () -> HomeBackend?
 ) : HomeBackend {
     override fun readState(): HomeState =
         (current()?.readState() ?: HomeState()).copy(screenOn = screen?.isOn() ?: true)
@@ -67,6 +67,8 @@ class LiveHomeBackend(
     override fun showCamera(streamName: String) {
         current()?.showCamera(streamName)
     }
+
+    override fun screenPowerAvailable(): Boolean = screen?.available() ?: false
 
     override fun setScreen(on: Boolean) {
         screen?.set(on)

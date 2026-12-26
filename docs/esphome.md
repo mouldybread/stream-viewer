@@ -45,6 +45,14 @@ These are always there:
 | Protocol | text sensor (diagnostic) | The protocol of the playing stream |
 | Default stream | select (config) | The stream played by default; `None` clears it |
 
+Only when the app's device admin is active:
+
+| Entity | Kind | What it does |
+|---|---|---|
+| Screen power | switch | Off turns the screen off (`DevicePolicyManager.lockNow()`), on wakes it. The state is whether the screen is on |
+
+The device admin is turned on once with `adb shell dpm set-active-admin com.tpn.streamviewer/.service.ScreenAdminReceiver`. Home Assistant gets the switch the next time the app checks the list (it closes the connection and Home Assistant reads the new list). While the admin is active, Android does not let the app be uninstalled; turn it off first with `adb shell dpm remove-active-admin com.tpn.streamviewer/.service.ScreenAdminReceiver`.
+
 With at least one saved camera there are two more kinds:
 
 | Entity | Kind | What it does |

@@ -101,6 +101,12 @@ interface HomeBackend {
     /** Plays the saved camera with this stream name, with the protocol saved for it (CP5). */
     fun showCamera(streamName: String) {}
 
+    /**
+     * Whether the Screen power switch is listed. It needs the device admin (see ScreenPower), which
+     * most installs never grant, so without it the switch is not there at all.
+     */
+    fun screenPowerAvailable(): Boolean = false
+
     /** Turns the device screen on or off. The default does nothing. */
     fun setScreen(on: Boolean) {}
 }
@@ -259,10 +265,15 @@ object HomeEntities {
         val config = EntityCategory.CONFIG
         val diagnostic = EntityCategory.DIAGNOSTIC
         val streamOptions = listOf(NO_DEFAULT_STREAM) + backend.streamNames().filter { it != NO_DEFAULT_STREAM }
+        val screenPower = if (backend.screenPowerAvailable()) {
+            listOf(SwitchEntity("screen_power", "Screen power", read = { it.screenOn }) { backend.setScreen(it) })
+        } else {
+            emptyList()
+        }
         return listOf(
             ButtonEntity("stop", "Stop playback") { backend.stop() },
             SwitchEntity("tour", "Tour", read = { it.tourActive }) { setTour(backend, it) },
-            SwitchEntity("screen_power", "Screen power", read = { it.screenOn }) { backend.setScreen(it) },
+        ) + screenPower + listOf(
             SwitchEntity("burn_in", "Burn-in protection", config, { it.burnIn }) { backend.setBurnIn(it) },
             SwitchEntity("low_power", "Low-power mode", config, { it.lowPower }) { backend.setLowPower(it) },
             SelectEntity("player", "Player", config, backend.playerIds(), { it.player }) { backend.setPlayer(it) },
