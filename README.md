@@ -49,7 +49,7 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 <br clear="right">
 
 ## Installation
-Requires Android 10 or later.
+Requires Android 9 or later.
 1. Download the APK from Releases
 2. Enable "Install from Unknown Sources" on your Android device
 3. Install APK via ADB, file manager, or browser

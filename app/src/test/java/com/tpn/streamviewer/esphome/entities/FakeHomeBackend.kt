@@ -15,6 +15,15 @@ class FakeHomeBackend : HomeBackend {
 
     val calls = CopyOnWriteArrayList<String>()
 
+    @Volatile
+    var screenPower = false
+
+    override fun screenPowerAvailable(): Boolean = screenPower
+
+    override fun setScreen(on: Boolean) {
+        calls.add("screen $on")
+    }
+
     override fun readState(): HomeState = home
     override fun playerIds(): List<String> = players
     override fun streamNames(): List<String> = streams

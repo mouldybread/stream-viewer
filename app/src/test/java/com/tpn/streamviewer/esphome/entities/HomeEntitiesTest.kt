@@ -198,4 +198,20 @@ class HomeEntitiesTest {
         assertFalse(send("playing_now", SelectCommandRequest(entity("playing_now").key, "x")))
         assertTrue(backend.calls.isEmpty())
     }
+
+    @Test
+    fun `there is no Screen power switch without the device admin`() {
+        assertTrue(entities.none { it.objectId == "screen_power" })
+    }
+
+    @Test
+    fun `with the device admin the Screen power switch follows Tour and turns the screen`() {
+        val admin = FakeHomeBackend().apply { screenPower = true; home = HomeState(screenOn = false) }
+        val listed = HomeEntities.build(admin)
+        assertEquals(listOf("stop", "tour", "screen_power", "burn_in"), listed.take(4).map { it.objectId })
+        val screen = listed.first { it.objectId == "screen_power" }
+        assertEquals(SwitchStateResponse(screen.key, false), screen.state(admin.readState()))
+        assertTrue(screen.command(SwitchCommandRequest(screen.key, true), admin.readState()))
+        assertEquals(listOf("screen true"), admin.calls.toList())
+    }
 }
