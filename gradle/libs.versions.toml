@@ -11,13 +11,13 @@ activity = "1.8.0"
 constraintlayout = "2.2.2"
 webkit = "1.12.1"
 nanohttpd = "2.3.1"
-orgJson = "20260814"
+orgJson = "20261213"
 # media3 is pinned while third_party/media3-exoplayer-rtsp exists: the module is Media3 1.11.1's
 # RTSP code with two fixes and must match this version. See that module's README before changing.
 media3 = "1.11.1"
 androidxAnnotation = "1.11.0"
-errorproneAnnotations = "2.15.0"
-checkerQual = "3.49.0"
+errorproneAnnotations = "2.54.0"
+checkerQual = "4.5.0"
 kotlinAnnotationsJvm = "1.9.25"
 
 [libraries]
