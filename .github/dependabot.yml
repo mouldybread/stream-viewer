@@ -24,6 +24,9 @@ updates:
         patterns:
           - "*"
     ignore:
+      # Pinned while third_party/media3-exoplayer-rtsp holds a patched copy of Media3 1.11.1's
+      # RTSP module; a newer media3-exoplayer would not match it. See that module's README.
+      - dependency-name: "androidx.media3:*"
       - dependency-name: "org.jetbrains.kotlin*"
         update-types:
           - "version-update:semver-major"

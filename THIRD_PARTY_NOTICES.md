@@ -29,3 +29,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## AndroidX Media3 RTSP
+
+`third_party/media3-exoplayer-rtsp/src/main` is the RTSP module (`libraries/exoplayer_rtsp`) of
+https://github.com/androidx/media at tag `1.11.1` (commit
+`8c6678b657ede1e7883fc164ef73ed483c7796c3`), with the changes in
+`third_party/media3-exoplayer-rtsp/patches/stream-viewer.patch`. Copyright The Android Open Source
+Project, licensed under the Apache License, Version 2.0; the full text is in
+`third_party/media3-exoplayer-rtsp/LICENSE`. Why the copy exists and when to remove it:
+`third_party/media3-exoplayer-rtsp/README.md`.

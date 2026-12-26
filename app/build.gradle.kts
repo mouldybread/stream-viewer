@@ -134,7 +134,8 @@ dependencies {
     implementation(libs.androidx.webkit)
     implementation(libs.nanohttpd)
     implementation(libs.androidx.media3.exoplayer)
-    implementation(libs.androidx.media3.exoplayer.rtsp)
+    // Media3 RTSP with two unreleased fixes; see third_party/media3-exoplayer-rtsp/README.md.
+    implementation(project(":media3-exoplayer-rtsp"))
 
     testImplementation(libs.junit)
     // The Android SDK's org.json is a stub on the JVM, so unit tests use the real library.
