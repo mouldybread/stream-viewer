@@ -43,13 +43,22 @@ class NativePlayback(
 
     fun lowPower(): Boolean = settings.lowPower
 
+    /** True while the native player owns the screen (it may be between two streams). */
+    val isActive: Boolean get() = active
+
     /** True when [streamName] should be shown by the native player now. */
     fun wants(streamName: String): Boolean {
         selector.globalDefault = settings.player
         return selector.choose(streamName) == PlayerKind.MEDIA3
     }
 
+    /**
+     * Shows [request]. When the native player already shows a stream, its last frame stays on the
+     * surface until the new stream draws, instead of going black; the overlay only covers the
+     * screen when coming from the WebView, or when the new stream backs off or fails.
+     */
     fun start(request: PlayRequest) {
+        val keepLastFrame = active && surface.visibility == View.VISIBLE
         lastRequest = request
         active = true
         state.webMetrics = PlaybackMetrics.NONE
@@ -58,7 +67,12 @@ class NativePlayback(
         webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
         webView.visibility = View.GONE
         surface.visibility = View.VISIBLE
-        statusOverlay.visibility = View.VISIBLE
+        if (keepLastFrame) {
+            statusOverlay.visibility = View.GONE
+        } else {
+            statusOverlay.visibility = View.VISIBLE
+            PerfLog.event("overlayShown")
+        }
         media3.start(request)
     }
 
@@ -106,6 +120,12 @@ class NativePlayback(
                 selector.reportSuccess(key, kind)
                 state.lastStreamActivity = System.currentTimeMillis()
                 statusOverlay.visibility = View.GONE
+                PerfLog.event("overlayHidden", "stream=$key")
+            }
+            // A frozen old frame must not pass for live video while the new stream retries.
+            PlayerPhase.BACKOFF -> if (statusOverlay.visibility != View.VISIBLE) {
+                statusOverlay.visibility = View.VISIBLE
+                PerfLog.event("overlayShown", "reason=backoff")
             }
             PlayerPhase.FAILED -> {
                 selector.reportFailure(key, kind)

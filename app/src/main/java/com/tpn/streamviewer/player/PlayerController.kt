@@ -147,6 +147,7 @@ class PlayerController(
         protocol: String = "mse",
         forceFullReload: Boolean = false
     ) {
+        PerfLog.input(streamName, "forceFullReload=$forceFullReload")
         // Cancel any pending switch that hasn't executed yet (debounce)
         scheduledPlayRunnable?.let { playStreamHandler.removeCallbacks(it) }
 
@@ -195,13 +196,16 @@ class PlayerController(
             Log.d(tag, "Stream Name: $streamName")
             Log.d(tag, "Protocol: $protocol")
 
-            statusOverlay.visibility = View.VISIBLE
+            val nativeNext = native.wants(streamName)
+            // A native-to-native switch keeps the old frame; NativePlayback decides the overlay.
+            if (!(nativeNext && native.isActive)) statusOverlay.visibility = View.VISIBLE
             errorTextView.visibility = View.GONE
             ipTextView.visibility = View.GONE
+            PerfLog.event("execute", "stream=$streamName native=$nativeNext")
 
             health.stop()
 
-            if (native.wants(streamName)) {
+            if (nativeNext) {
                 scheduledReloadRunnable?.let { reloadHandler.removeCallbacks(it) }
                 state.pendingPlayRequest = false
                 Log.d(tag, "Playing with the native player")

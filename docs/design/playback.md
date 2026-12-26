@@ -26,6 +26,8 @@ One exhausted start sequence of Media3 counts as one failure. A start sequence i
 `activity_main.xml` stacks the WebView, a `SurfaceView` for Media3, the status overlay and the text views. Exactly one of the WebView and the `SurfaceView` is visible.
 
 - Starting Media3 loads an empty page into the WebView (this closes the stream page's WebSocket and cancels its timers), hides the WebView and shows the `SurfaceView`.
+- A switch from one Media3 camera to another keeps the last frame on the `SurfaceView` until the new camera draws its first frame; the black status overlay is not shown. It covers the screen only when Media3 starts from the WebView, or when the new camera backs off or fails, so a frozen frame never passes for live video.
+- Media3 counts a camera as playing at its first rendered frame (`onRenderedFirstFrame`), not at `STATE_READY`.
 - Stopping Media3 hides the `SurfaceView` and shows the WebView. `PlaybackStopper`, the launch-intent path and the WebView play path all do this through `PlayerController.cancelPendingWork()` or `NativePlayback.stop()`.
 - A burn-in blank is a blank page in the WebView. `BurnInController` stops Media3 first so the blank is what shows; the restore plays the stream again.
 - `onPause` frees the decoder (`NativePlayback.suspend()`) and `onResume` starts the same stream again.
@@ -65,6 +67,10 @@ The SDP offer keeps Constrained Baseline H.264 (`profile-level-id` starting `42e
 - While nothing plays, every value is `null` and `reconnects` is 0.
 
 The server thread reads a snapshot. Media3's snapshot is refreshed every 2 seconds on the main thread, and the page's numbers are stored when the page sends them. The server never calls a player directly.
+
+## Timing logs
+
+The logcat tag `SV-PERF` has one line per playback event, for measurements on a device (`adb logcat -v monotonic -s SV-PERF:I`). Each line has `ev`, the monotonic time `t` in ms, the `switch` number and `sinceInput` (ms since the play request). Events: `input`, `execute`, `released`, `prepare`, `ready`, `firstFrame`, `overlayShown`, `overlayHidden`, `failure`, `rebufferStart` and `rebufferEnd` (with `durationMs`), `dropped` (as Media3 reports them), `frame` for the first 8 frames of a session (`ptsMs`, `gapMs`) and `frameGap` for any later gap of more than 150 ms between two frames sent to the surface. Nothing else runs per frame.
 
 ## What is not done
 
