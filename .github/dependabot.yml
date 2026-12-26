@@ -37,6 +37,10 @@ updates:
       - dependency-name: "org.jetbrains.kotlin*"
         versions:
           - ">=2.4.30"
+      # core-ktx 1.18 and later need a newer compileSdk. Raise compileSdk first, then drop this.
+      - dependency-name: "androidx.core:core-ktx"
+        versions:
+          - ">=1.18.0"
 
   - package-ecosystem: github-actions
     directory: "/"
