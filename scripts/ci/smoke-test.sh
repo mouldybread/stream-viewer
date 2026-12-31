@@ -196,9 +196,10 @@ expect "discover refuses a public address" 400 "$(http "${AUTH[@]}" -X POST "${J
 expect "config refuses a public go2rtc address" 400 "$(http "${AUTH[@]}" -X POST "${JSON[@]}" -d '{"go2rtcUrl": "http://8.8.8.8:1984", "streamName": "smoke1"}' "$BASE/api/config")"
 expect "status" 200 "$(http "${AUTH[@]}" "$BASE/api/status")"
 body_has "nothing is playing" '"playing": *false'
+body_has "status reports Live on a fresh install" '"player": *"live"'
 expect "stop while idle" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
 expect "settings" 200 "$(http "${AUTH[@]}" "$BASE/api/settings")"
-body_has "the player is Media3 by default" '"player": *"media3"'
+body_has "the player is Live by default" '"player": *"live"'
 expect "burn-in status" 200 "$(http "${AUTH[@]}" "$BASE/api/burn-in/status")"
 body_has "burn-in is every 120 minutes in the API" '"intervalMinutes": *120'
 

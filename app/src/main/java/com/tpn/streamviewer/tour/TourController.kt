@@ -32,6 +32,10 @@ class TourController(
     private var tourDuration: Int = 10
     private var tourCurrentIndex: Int = 0
 
+    init {
+        player.onAvailabilityChanged = { scheduleNext() }
+    }
+
     fun startTour(cameras: List<CameraConfig>, duration: Int) {
         if (cameras.isEmpty()) {
             Toast.makeText(context, "No cameras for tour", Toast.LENGTH_SHORT).show()
@@ -76,9 +80,15 @@ class TourController(
 
         tourCurrentIndex = (tourCurrentIndex + 1) % tourCameras.size
 
+        scheduleNext()
+    }
+
+    private fun scheduleNext() {
+        tourHandler.removeCallbacksAndMessages(null)
+        if (!tourActive || !player.canPlay) return
         tourHandler.postDelayed({
-            playNextTourCamera()
-        }, (tourDuration * 1000L))
+            if (player.canPlay) playNextTourCamera()
+        }, tourDuration * 1000L)
     }
 
     fun stopTour() {
@@ -92,6 +102,7 @@ class TourController(
 
     /** Cancels the tour timer. */
     fun release() {
+        player.onAvailabilityChanged = null
         tourActive = false
         tourHandler.removeCallbacksAndMessages(null)
     }

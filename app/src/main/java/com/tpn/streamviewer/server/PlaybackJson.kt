@@ -1,5 +1,6 @@
 package com.tpn.streamviewer.server
 
+import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.player.PlaybackMetrics
 import org.json.JSONObject
 
@@ -9,6 +10,12 @@ internal object PlaybackJson {
         val out = JSONObject()
         for ((key, value) in metrics.toMap()) {
             out.put(key, value ?: JSONObject.NULL)
+        }
+        if (BuildConfig.TV_BENCH) {
+            out.put("benchAttempt", metrics.benchAttempt ?: JSONObject.NULL)
+            metrics.benchInitialBufferMs?.let { out.put("benchInitialBufferMs", it) }
+            metrics.benchTargetMs?.let { out.put("benchTargetMs", it) }
+            metrics.benchSeekDelayMs?.let { out.put("benchSeekDelayMs", it) }
         }
         return out
     }

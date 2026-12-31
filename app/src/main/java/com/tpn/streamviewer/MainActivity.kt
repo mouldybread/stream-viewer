@@ -35,6 +35,8 @@ import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.launch.DebugExtras
 import com.tpn.streamviewer.launch.LaunchIntentHandler
 import com.tpn.streamviewer.player.NativePlayback
+import com.tpn.streamviewer.player.BufferProfile
+import com.tpn.streamviewer.player.BenchProbe
 import com.tpn.streamviewer.player.PlaceholderScreen
 import com.tpn.streamviewer.player.PlaybackStopper
 import com.tpn.streamviewer.player.PlayerController
@@ -114,6 +116,7 @@ class MainActivity : AppCompatActivity() {
                 ipTextView,
                 playerState,
                 nativePlayback,
+                cameraStore,
                 { ServerHolder.server },
                 { burnIn.burnInBlankActive }
             )
@@ -170,6 +173,7 @@ class MainActivity : AppCompatActivity() {
 
             webView.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                    if (BuildConfig.TV_BENCH) return true
                     try {
                         val logMsg = "[${consoleMessage.sourceId()}:${consoleMessage.lineNumber()}] ${consoleMessage.message()}"
                         when (consoleMessage.messageLevel()) {
@@ -199,7 +203,7 @@ class MainActivity : AppCompatActivity() {
 
             // The service owns the web server. Starting it again while it runs only reconciles.
             ContextCompat.startForegroundService(this, Intent(this, StreamViewerService::class.java))
-            requestNotificationPermission()
+            if (!BuildConfig.TV_BENCH) requestNotificationPermission()
             ipTextView.text = ""
 
             // Attaching replays a play or tour command that arrived while no screen was open.
@@ -210,8 +214,8 @@ class MainActivity : AppCompatActivity() {
             // A launch intent is handled once. After a rotation or other recreation Android delivers
             // the same intent again, so it is skipped then; a new intent arrives in onNewIntent.
             if (savedInstanceState == null) {
-                launchIntentHandler.handleIntent(intent)
                 applyDebugExtras(intent)
+                launchIntentHandler.handleIntent(intent)
             }
 
             val delay = if (isFirstRun) 2000L else 1000L
@@ -243,7 +247,7 @@ class MainActivity : AppCompatActivity() {
             // On the very first launch the access code opens on its own; later it opens on a long press of select.
             mainHandler.postDelayed({
                 try {
-                    accessOverlay.showIfFirstLaunch()
+                    if (!BuildConfig.TV_BENCH) accessOverlay.showIfFirstLaunch()
                 } catch (e: Exception) {
                     Log.e(tag, "Error showing the access code", e)
                 }
@@ -257,6 +261,11 @@ class MainActivity : AppCompatActivity() {
 
     /** Test-only launch extras. A release build ignores them (see DebugExtras). */
     private fun applyDebugExtras(intent: Intent?) {
+        if (BuildConfig.DEBUG) {
+            intent?.getStringExtra("debug_buffer_profile")?.let {
+                playerState.profile = BufferProfile.parse(it, BuildConfig.DEBUG)
+            }
+        }
         DebugExtras.burnInTimings(intent)?.let {
             burnIn.overrideTimingsForDebug(it.intervalSeconds, it.durationSeconds)
         }
@@ -290,8 +299,8 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        launchIntentHandler.handleIntent(intent)
         applyDebugExtras(intent)
+        launchIntentHandler.handleIntent(intent)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -328,9 +337,10 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         try {
+            player.suspendPlayback()
+            if (BuildConfig.TV_BENCH) BenchProbe.foreground = false
             webView.onPause()
             webView.pauseTimers()
-            player.suspendPlayback()
         } catch (e: Exception) {
             Log.e(tag, "Error in onPause", e)
         }
@@ -342,6 +352,7 @@ class MainActivity : AppCompatActivity() {
             webView.onResume()
             webView.resumeTimers()
             player.resumePlayback()
+            if (BuildConfig.TV_BENCH) BenchProbe.foreground = true
         } catch (e: Exception) {
             Log.e(tag, "Error in onResume", e)
         }

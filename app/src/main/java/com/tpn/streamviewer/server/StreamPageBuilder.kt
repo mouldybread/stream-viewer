@@ -21,9 +21,10 @@ internal object StreamPageBuilder {
      * never contain a closing script tag, and the line separators that older engines reject are
      * escaped too.
      */
-    fun configJson(streamUrl: String, streamName: String, protocol: String, lowPower: Boolean): String {
+    fun configJson(streamUrl: String, streamName: String, protocol: String, lowPower: Boolean, token: Int = 0): String {
         val wanted = protocol.lowercase()
         return JSONObject()
+            .put("token", token)
             .put("streamUrl", streamUrl)
             .put("streamName", streamName)
             .put("forceWebRTC", wanted == "webrtc")

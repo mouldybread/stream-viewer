@@ -1,6 +1,7 @@
 package com.tpn.streamviewer.server
 
 import android.util.Log
+import com.tpn.streamviewer.BuildConfig
 import java.text.SimpleDateFormat
 import java.util.ArrayDeque
 import java.util.Date
@@ -11,6 +12,7 @@ internal class LogBuffer(private val tag: String, private val maxLogs: Int = 200
     private val logs = ArrayDeque<String>()
 
     fun add(message: String) {
+        if (BuildConfig.TV_BENCH) return
         val timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         val oneLine = message.replace('\n', ' ').replace('\r', ' ')
         val logEntry = "[$timestamp] $oneLine"

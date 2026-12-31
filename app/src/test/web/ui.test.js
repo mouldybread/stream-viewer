@@ -182,6 +182,7 @@ test('the camera key ignores the order of the array and notices every shown chan
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { enabled: false })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { name: 'B2' })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { protocol: 'webrtc' })]));
+    assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { lowPowerStreamName: 'sub' })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a]));
     assert.equal(SV.cameraKey(null), SV.cameraKey([]));
 });
@@ -197,6 +198,12 @@ test('moving a camera renumbers the order and leaves the input alone', () => {
 });
 
 test('playback numbers are shown as a dash when the player does not know them', () => {
+    const live = SV.formatPlayback({ player: 'live', firstMotionMs: 710, totalFrames: 3, droppedFrames: 7 });
+    assert.equal(live.find((r) => r.label === 'First motion').value, '710 ms');
+    assert.equal(live.find((r) => r.label === 'Output frames').value, '3');
+    assert.equal(live.find((r) => r.label === 'Skipped units').value, '7');
+    const native = SV.formatPlayback({ player: 'media3', totalFrames: 10, droppedFrames: 2 });
+    assert.equal(native.find((r) => r.label === 'Dropped frames').value, '2');
     const rows = SV.formatPlayback({ player: 'webview', transport: 'mse', codec: null, width: 1920, height: 1080,
         fps: 14.96, droppedFrames: 3, totalFrames: 900, liveEdgeLagMs: null, reconnects: 2 });
     const byLabel = Object.fromEntries(rows.map((r) => [r.label, r.value]));
@@ -306,6 +313,14 @@ test('only file names the server will serve are used', () => {
 });
 
 // --- The page and the script agree -------------------------------------------
+
+test('player selector starts with Live as the only default and keeps both saved alternatives', () => {
+    const select = /<select id="player-select">([\s\S]*?)<\/select>/.exec(read('index.html'));
+    assert.ok(select);
+    const options = [...select[1].matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)];
+    assert.deepEqual(options.map((m) => m[1]), ['live', 'media3', 'webview']);
+    assert.deepEqual(options.map((m) => m[2]), ['Live RTSP (default)', 'Media3', 'WebView']);
+});
 
 test('every element id the script asks for exists in index.html', () => {
     const html = read('index.html');

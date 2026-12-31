@@ -7,15 +7,17 @@ import android.view.View
 import android.webkit.WebView
 import android.widget.FrameLayout
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.BuildConfig
+import com.tpn.streamviewer.player.live.LivePlayer
 
 /**
- * Switches between the WebView and the native (Media3) player. [PlayerController] asks [wants]
+ * Switches between the WebView and one native player. [PlayerController] asks [wants]
  * for every play request; when it answers true it calls [start], otherwise it calls [stop] and
  * carries on with the WebView page.
  *
  * A native player that keeps failing is skipped for that camera by [selector] (one exhausted
  * start sequence is enough), and [onFailed] asks the controller to play the stream again, which
- * then goes to the WebView. Main thread only, except [metrics].
+ * then goes to the next player. Main thread only, except [metrics].
  */
 class NativePlayback(
     context: Context,
@@ -29,9 +31,12 @@ class NativePlayback(
     private val tag = "StreamViewer"
 
     val selector = PlayerSelector(maxFailures = 1)
-    private val media3 = Media3Player(context, surface)
+    private val media3 = Media3Player(context, surface, profile = { state.profile })
+    private val live = LivePlayer(surface)
+    private var selected: StreamPlayer? = null
+    @Volatile private var owner: StreamPlayer? = null
 
-    private var active = false
+    @Volatile private var active = false
     private var lastRequest: PlayRequest? = null
 
     /** Set by the controller: play the current stream again after the native player gave up. */
@@ -39,6 +44,7 @@ class NativePlayback(
 
     init {
         media3.listener = this
+        live.listener = this
     }
 
     fun lowPower(): Boolean = settings.lowPower
@@ -49,7 +55,12 @@ class NativePlayback(
     /** True when [streamName] should be shown by the native player now. */
     fun wants(streamName: String): Boolean {
         selector.globalDefault = settings.player
-        return selector.choose(streamName) == PlayerKind.MEDIA3
+        selected = when (selector.choose(streamName)) {
+            PlayerKind.LIVE -> live
+            PlayerKind.MEDIA3 -> media3
+            PlayerKind.WEBVIEW -> null
+        }
+        return selected != null
     }
 
     /**
@@ -58,13 +69,20 @@ class NativePlayback(
      * screen when coming from the WebView, or when the new stream backs off or fails.
      */
     fun start(request: PlayRequest) {
+        if (BuildConfig.TV_BENCH) BenchProbe.session = null
+        val next = checkNotNull(selected)
+        // Codec ownership changes synchronously on the main thread, including during fallback.
+        if (owner !== next) owner?.stop()
+        owner = next
         val keepLastFrame = active && surface.visibility == View.VISIBLE
+        if (!active) {
+            // Close the page's socket and timers only when leaving WebView.
+            webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
+        }
         lastRequest = request
         active = true
         state.webMetrics = PlaybackMetrics.NONE
         state.pageRecoveringSince = 0L
-        // Loading an empty page closes the stream page, with its socket and timers.
-        webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
         webView.visibility = View.GONE
         surface.visibility = View.VISIBLE
         if (keepLastFrame) {
@@ -73,7 +91,8 @@ class NativePlayback(
             statusOverlay.visibility = View.VISIBLE
             PerfLog.event("overlayShown")
         }
-        media3.start(request)
+        next.start(request)
+        if (BuildConfig.TV_BENCH && owner === next && lastRequest === request) BenchProbe.started(request)
     }
 
     /**
@@ -81,39 +100,35 @@ class NativePlayback(
      * numbers belong to the stream that is going away, so they are cleared too.
      */
     fun stop() {
+        if (BuildConfig.TV_BENCH) BenchProbe.session = null
         active = false
         lastRequest = null
         state.webMetrics = PlaybackMetrics.NONE
         state.pageRecoveringSince = 0L
-        media3.stop()
+        owner?.stop()
+        owner = null
         surface.visibility = View.GONE
         webView.visibility = View.VISIBLE
     }
 
-    /** The screen is going to the background: free the decoder but remember the stream. */
-    fun suspend() {
-        if (active) media3.stop()
-    }
-
-    fun resume() {
-        if (!active) return
-        lastRequest?.let { media3.start(it) }
-    }
-
     fun release() {
+        if (BuildConfig.TV_BENCH) BenchProbe.session = null
         active = false
         lastRequest = null
         media3.release()
+        live.release()
+        owner = null
     }
 
     /** What GET /api/status reports as `playback`. */
     fun metrics(): PlaybackMetrics = when {
-        active -> media3.metrics()
+        active -> owner?.metrics() ?: PlaybackMetrics.NONE
         state.currentStreamName.isNotEmpty() -> state.webMetrics.copy(player = PlayerKind.WEBVIEW)
         else -> PlaybackMetrics.NONE
     }
 
     override fun onPhase(kind: PlayerKind, phase: PlayerPhase) {
+        if (kind != owner?.kind) return
         val key = lastRequest?.streamName ?: state.currentStreamName
         when (phase) {
             PlayerPhase.PLAYING -> {
@@ -128,9 +143,15 @@ class NativePlayback(
                 PerfLog.event("overlayShown", "reason=backoff")
             }
             PlayerPhase.FAILED -> {
-                selector.reportFailure(key, kind)
-                Log.w(tag, "Media3 gave up on $key, using the WebView")
-                serverProvider()?.addLog("Media3 failed for $key, using the WebView for a while")
+                statusOverlay.visibility = View.VISIBLE
+                if (lastRequest?.usingAlternate == true) {
+                    onFailed?.invoke()
+                    return
+                }
+                val fallback = selector.reportFailure(key, kind)
+                Log.w(tag, "${kind.id} failed, switching to ${fallback.id}")
+                val label = if (kind == PlayerKind.MEDIA3) "Media3" else "Live"
+                serverProvider()?.addLog("$label failed for $key, using ${fallback.id} for a while")
                 onFailed?.invoke()
             }
             else -> Unit

@@ -13,10 +13,13 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Log as MediaLog
+import com.tpn.streamviewer.BuildConfig
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.exoplayer.rtsp.RtpBacklog
 import com.tpn.streamviewer.supervisor.Backoff
 
 /**
@@ -24,16 +27,17 @@ import com.tpn.streamviewer.supervisor.Backoff
  *
  * A failed start or a dropped stream is retried with the shared backoff (5, 10, 20 s). After
  * [MAX_START_FAILURES] failures in a row the player reports [PlayerPhase.FAILED] and stops, so the
- * owner can fall back to another player. Seeing a picture resets the count.
+ * owner can fall back to another player. Only sustained motion resets the count.
  *
  * All methods run on the main thread. [metrics] may be called from any thread: it returns a
  * snapshot that is refreshed on the main thread.
  */
 @OptIn(UnstableApi::class)
-class Media3Player(
+internal class Media3Player(
     private val context: Context,
     private val surface: SurfaceView,
-    private val rtspPort: () -> Int = { RtspUrl.DEFAULT_PORT }
+    private val rtspPort: () -> Int = { RtspUrl.DEFAULT_PORT },
+    private val profile: () -> BufferProfile = { BufferProfile.STANDARD }
 ) : StreamPlayer {
     override val kind: PlayerKind = PlayerKind.MEDIA3
     override var listener: StreamPlayerListener? = null
@@ -46,39 +50,30 @@ class Media3Player(
     private var request: PlayRequest? = null
     private var phase = PlayerPhase.IDLE
     private var failures = 0
+    private val output = Media3Output()
+    private var backlog = RtpBacklog()
+    private var decoder: String? = null
     private var reconnects = 0
     private var droppedFrames = 0L
     private var bufferingSince = 0L
     private var rebufferSince = 0L
     private var retryTask: Runnable? = null
 
-    // Frame timing for SV-PERF, written on the playback thread only.
-    private var framesReleased = 0
-    private var lastReleaseNs = 0L
-
-    // When the last frame went to the surface (elapsedRealtime), set on the playback thread.
-    @Volatile
-    private var lastFrameAtMs = 0L
-
-    // The first frame's timestamp, from the playback thread, for the catch-up seek (main thread).
-    @Volatile
-    private var firstFramePtsUs = C.TIME_UNSET
-    private var catchUpDone = false
+    private var catchUpWindow = BufferedCatchUp.Window()
+    private var catchUpTask: Runnable? = null
     private var catchUpSeeking = false
-
-    @Volatile
-    private var snapshot = PlaybackMetrics(player = PlayerKind.MEDIA3)
 
     private val tick = object : Runnable {
         override fun run() {
+            val attempt = output.active ?: return
             refreshMetrics()
             val since = bufferingSince
             if (since != 0L && SystemClock.elapsedRealtime() - since > STALL_MS && exo != null) {
                 handleFailure("stalled")
-            } else if (FrameWatchdog.isFrozen(phase, lastFrameAtMs, SystemClock.elapsedRealtime()) && exo != null) {
+            } else if (FrameWatchdog.isFrozen(phase, attempt.lastFrameMs, SystemClock.elapsedRealtime()) && exo != null) {
                 handleFailure("frozen")
             }
-            main.postDelayed(this, TICK_MS)
+            if (output.active === attempt) main.postDelayed(this, TICK_MS)
         }
     }
 
@@ -111,6 +106,15 @@ class Media3Player(
     }
 
     private val analytics = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            decoder = decoderName
+        }
+
         override fun onDroppedVideoFrames(
             eventTime: AnalyticsListener.EventTime,
             droppedFrames: Int,
@@ -122,52 +126,48 @@ class Media3Player(
     }
 
     override fun start(request: PlayRequest) {
+        if (BuildConfig.TV_BENCH) MediaLog.setLogLevel(MediaLog.LOG_LEVEL_OFF)
         stop()
         this.request = request
-        main.postDelayed(tick, TICK_MS)
         open()
     }
 
     override fun stop() {
         retryTask?.let { main.removeCallbacks(it) }
         retryTask = null
-        main.removeCallbacks(tick)
+        reconnects = 0
         closePlayer()
         request = null
         phase = PlayerPhase.IDLE
         failures = 0
-        reconnects = 0
-        droppedFrames = 0L
-        bufferingSince = 0L
-        rebufferSince = 0L
         backoff.reset()
-        snapshot = PlaybackMetrics(player = PlayerKind.MEDIA3)
     }
 
     override fun release() {
         stop()
     }
 
-    override fun metrics(): PlaybackMetrics = snapshot
+    override fun metrics(): PlaybackMetrics = output.snapshot
 
     private fun open() {
         val current = request ?: return
-        val url = RtspUrl.build(current.go2rtcUrl, current.streamName, rtspPort())
+        val url = RtspUrl.build(current.go2rtcUrl, current.sourceName, rtspPort())
         if (url == null) {
-            Log.e(tag, "No RTSP address for ${current.streamName}")
+            if (!BuildConfig.TV_BENCH) Log.e(tag, "No RTSP address for ${current.streamName}")
             setPhase(PlayerPhase.FAILED)
             return
         }
 
-        closePlayer()
-        setPhase(PlayerPhase.CONNECTING)
         bufferingSince = SystemClock.elapsedRealtime()
-        rebufferSince = 0L
-        PerfLog.event("prepare", "stream=${current.streamName}")
+        val attempt = output.open(bufferingSince, reconnects)
+        setPhase(PlayerPhase.CONNECTING)
+        backlog = RtpBacklog()
+        val buffers = profile()
+        PerfLog.event("prepare", "stream=${current.streamName} profile=$buffers")
 
         // Small buffers keep the picture close to live; the values are tuned from measurements.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, PLAYBACK_BUFFER_MS, REBUFFER_MS)
+            .setBufferDurationsMs(buffers.minMs, buffers.maxMs, buffers.startMs, buffers.rebufferMs)
             .build()
         val player = ExoPlayer.Builder(context).setLoadControl(loadControl).build()
         player.setVideoSurfaceView(surface)
@@ -177,18 +177,11 @@ class Media3Player(
             .build()
         player.addListener(playerListener)
         player.addAnalyticsListener(analytics)
-        framesReleased = 0
-        lastReleaseNs = 0L
-        lastFrameAtMs = 0L
-        firstFramePtsUs = C.TIME_UNSET
-        catchUpDone = false
-        catchUpSeeking = false
+        var lastReleaseNs = 0L
         // Called on the playback thread for every frame sent to the surface. Logs the first frames
         // of a session and any gap between frames above FRAME_GAP_LOG_MS; nothing else per frame.
         player.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
-            val n = ++framesReleased
-            if (n == 1) firstFramePtsUs = presentationTimeUs
-            lastFrameAtMs = SystemClock.elapsedRealtime()
+            val n = attempt.frame(SystemClock.elapsedRealtime(), presentationTimeUs)
             val gapMs = if (lastReleaseNs != 0L) (releaseTimeNs - lastReleaseNs) / 1_000_000 else 0L
             lastReleaseNs = releaseTimeNs
             if (n <= FIRST_FRAMES_LOGGED) {
@@ -199,20 +192,34 @@ class Media3Player(
         }
 
         val source = RtspMediaSource.Factory()
+            .setRtpBacklog(backlog)
             .setForceUseRtpTcp(true)
             .setTimeoutMs(RTSP_TIMEOUT_MS)
             .createMediaSource(MediaItem.fromUri(url))
         player.setMediaSource(source)
+        exo = player
+        main.postDelayed(tick, TICK_MS)
         player.prepare()
         player.playWhenReady = true
-        exo = player
     }
 
     private fun closePlayer() {
+        // Invalidate before release: the HTTP thread may poll while the decoder shuts down.
+        output.close(reconnects)
+        main.removeCallbacks(tick)
+        catchUpTask?.let { main.removeCallbacks(it) }
+        catchUpTask = null
+        catchUpWindow = BufferedCatchUp.Window()
+        catchUpSeeking = false
+        decoder = null
+        droppedFrames = 0L
+        bufferingSince = 0L
+        rebufferSince = 0L
         val player = exo ?: return
         exo = null
         player.removeListener(playerListener)
         player.removeAnalyticsListener(analytics)
+        backlog.close()
         player.clearVideoSurfaceView(surface)
         player.release()
         PerfLog.event("released")
@@ -237,16 +244,27 @@ class Media3Player(
     /**
      * The RTSP clock starts at 0 when the session starts, but the first frame that can be decoded
      * is the next keyframe, some time later. Left alone, that frame stays frozen until the clock
-     * reaches it, and the camera then plays that much behind live. Seeking to the frame's own
-     * time once moves the clock there; the frame is already buffered, so no RTSP request is sent.
+     * reaches it, and the camera then plays that much behind live. Seek only to a buffered
+     * millisecond at or after the first sample, never just before the sample queue begins.
      */
     private fun catchUp() {
-        if (catchUpDone) return
-        catchUpDone = true
+        if (catchUpTask != null) return
+        val attempt = output.active ?: return
         val player = exo ?: return
-        val targetMs = firstFramePtsUs.takeIf { it != C.TIME_UNSET }?.div(1000) ?: return
-        val behindMs = targetMs - player.currentPosition
-        if (behindMs < CATCH_UP_MIN_MS) return
+        val targetMs = catchUpWindow.poll(
+            SystemClock.elapsedRealtime(), attempt, player.currentPosition, player.bufferedPosition
+        )
+        if (catchUpWindow.pending) {
+            val task = Runnable {
+                if (output.active === attempt) {
+                    catchUpTask = null
+                    catchUp()
+                }
+            }
+            catchUpTask = task
+            main.postDelayed(task, BufferedCatchUp.POLL_MS)
+        }
+        if (targetMs == null) return
         PerfLog.event("catchUp", "fromMs=${player.currentPosition} toMs=$targetMs")
         catchUpSeeking = true
         player.seekTo(targetMs)
@@ -256,29 +274,33 @@ class Media3Player(
     private fun onPicture() {
         bufferingSince = 0L
         if (phase != PlayerPhase.PLAYING) {
-            failures = 0
-            backoff.reset()
             setPhase(PlayerPhase.PLAYING)
         }
         refreshMetrics()
     }
 
     private fun handleFailure(reason: String) {
+        val attempt = output.active ?: return
         Log.w(tag, "Media3 failure: $reason")
         PerfLog.event("failure", "reason=$reason")
-        closePlayer()
-        bufferingSince = 0L
-        failures++
         reconnects++
-        if (failures >= MAX_START_FAILURES) {
+        closePlayer()
+        if (attempt.window.stable) {
+            failures = 0
+            backoff.reset()
+        }
+        failures++
+        if (request?.usingAlternate == true || failures >= MAX_START_FAILURES) {
             setPhase(PlayerPhase.FAILED)
-            refreshMetrics()
             return
         }
         setPhase(PlayerPhase.BACKOFF)
-        val task = Runnable {
-            retryTask = null
-            open()
+        val task = object : Runnable {
+            override fun run() {
+                if (retryTask !== this) return
+                retryTask = null
+                open()
+            }
         }
         retryTask = task
         main.postDelayed(task, backoff.nextDelayMs())
@@ -290,21 +312,31 @@ class Media3Player(
     }
 
     private fun refreshMetrics() {
-        val player = exo
-        val format = player?.videoFormat
-        val offset = player?.currentLiveOffset
-        snapshot = PlaybackMetrics(
+        val attempt = output.active ?: return
+        val player = exo ?: return
+        val format = player.videoFormat
+        val offset = player.currentLiveOffset
+        val queue = backlog.snapshot()
+        val metrics = PlaybackMetrics(
             player = PlayerKind.MEDIA3,
             droppedFrames = droppedFrames,
-            totalFrames = null,
-            fps = format?.frameRate?.takeIf { it > 0f }?.toDouble(),
+            decoder = decoder,
+            bufferedMs = player.totalBufferedDuration,
+            queueDepth = queue.packets,
+            queueBytes = queue.bytes,
+            queueAgeMs = queue.ageMs,
+            queueOverflows = queue.overflows,
             width = format?.width?.takeIf { it > 0 },
             height = format?.height?.takeIf { it > 0 },
             codec = codecName(format?.sampleMimeType),
             transport = "rtp-tcp",
-            liveEdgeLagMs = offset?.takeIf { it != C.TIME_UNSET },
+            liveEdgeLagMs = offset.takeIf { it != C.TIME_UNSET },
+            benchInitialBufferMs = catchUpWindow.initialBufferMs,
+            benchTargetMs = catchUpWindow.target,
+            benchSeekDelayMs = catchUpWindow.seekDelayMs,
             reconnects = reconnects
         )
+        output.publish(attempt, SystemClock.elapsedRealtime(), metrics)
     }
 
     private fun codecName(mime: String?): String? = when (mime) {
@@ -316,12 +348,7 @@ class Media3Player(
 
     companion object {
         const val MAX_START_FAILURES = 3
-        private const val MIN_BUFFER_MS = 500
-        private const val MAX_BUFFER_MS = 1500
-        private const val PLAYBACK_BUFFER_MS = 250
-        private const val REBUFFER_MS = 500
         private const val RTSP_TIMEOUT_MS = 5_000L
-        private const val CATCH_UP_MIN_MS = 100L
         private const val STALL_MS = 15_000L
         private const val TICK_MS = 2_000L
         private const val FIRST_FRAMES_LOGGED = 8

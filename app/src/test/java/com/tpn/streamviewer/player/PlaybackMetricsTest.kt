@@ -43,7 +43,9 @@ class PlaybackMetricsTest {
         val keys = PlaybackMetrics.NONE.toMap().keys
         val expected = listOf(
             "player", "droppedFrames", "totalFrames", "fps", "width", "height",
-            "codec", "transport", "liveEdgeLagMs", "reconnects"
+            "codec", "transport", "liveEdgeLagMs", "reconnects", "decoder", "firstFrameMs",
+            "firstMotionMs", "maxFrameGapMs", "bufferedMs", "queueBytes", "queueDepth",
+            "queueAgeMs", "queueOverflows"
         )
         assertTrue(keys.containsAll(expected))
         assertEquals(expected.size, keys.size)

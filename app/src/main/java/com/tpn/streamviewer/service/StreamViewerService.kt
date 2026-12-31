@@ -86,7 +86,7 @@ class StreamViewerService : Service() {
         val esphomeSettings = EsphomeSettings(secrets)
         esphomeSupervisor = ServerSupervisor(
             scheduler = HandlerScheduler(handler),
-            isEnabled = { esphomeSettings.enabled },
+            isEnabled = { !BuildConfig.TV_BENCH && esphomeSettings.enabled },
             prepare = {},
             startServer = { startEsphomeServer(secrets) },
             onState = { state ->
@@ -104,11 +104,11 @@ class StreamViewerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ServiceWatchdog.arm(applicationContext)
+        if (!BuildConfig.TV_BENCH) ServiceWatchdog.arm(applicationContext)
         supervisor.reconcile()
         esphomeSupervisor.reconcile()
         schedulePeriodicCheck()
-        return if (supervisor.isShutDown) START_NOT_STICKY else START_STICKY
+        return if (BuildConfig.TV_BENCH || supervisor.isShutDown) START_NOT_STICKY else START_STICKY
     }
 
     override fun onDestroy() {
@@ -229,7 +229,7 @@ class StreamViewerService : Service() {
         }
     }
 
-    private fun address(): String = try {
+    private fun address(): String = if (BuildConfig.TV_BENCH) "127.0.0.1" else try {
         LocalAddress.get(this).toString()
     } catch (e: Exception) {
         "this device"

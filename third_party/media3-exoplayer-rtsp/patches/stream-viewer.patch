@@ -1,29 +1,148 @@
-diff -ru java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
---- a/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
-+++ b/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
-@@ -336,7 +336,8 @@
-         return;
-       }
-       // Check that this packet is in the sequence of the previous packet.
--      int expectedSequenceNumber = (previousSequenceNumber + 1) % RtpPacket.MAX_SEQUENCE_NUMBER;
-+      // Stream Viewer patch (androidx/media#3621, upstream commit f301528): wrap at 65536.
-+      int expectedSequenceNumber = RtpPacket.getNextSequenceNumber(previousSequenceNumber);
-       if (packetSequenceNumber != expectedSequenceNumber) {
-         isCurrentAccessUnitCorrupted = true;
-         Log.w(
-diff -ru java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
+diff --git a/java/androidx/media3/exoplayer/rtsp/RtpBacklog.java b/java/androidx/media3/exoplayer/rtsp/RtpBacklog.java
+new file mode 100644
+index 0000000..b641ff8
+--- /dev/null
++++ b/java/androidx/media3/exoplayer/rtsp/RtpBacklog.java
+@@ -0,0 +1,125 @@
++// Stream Viewer patch. Licensed under the Apache License, Version 2.0.
++package androidx.media3.exoplayer.rtsp;
++
++import java.io.IOException;
++import java.util.ArrayDeque;
++import java.util.ArrayList;
++import java.util.concurrent.TimeUnit;
++
++/** One per RTSP source. A snapshot sums the track queues, without retaining packet data. */
++public final class RtpBacklog implements AutoCloseable {
++  private final ArrayList<Queue> tracks = new ArrayList<>();
++  private boolean closed;
++
++  public static final class Snapshot {
++    public int packets;
++    public int bytes;
++    public long ageMs;
++    public int overflows;
++  }
++
++  synchronized Queue track() {
++    Queue queue = new Queue();
++    if (closed) queue.close();
++    else tracks.add(queue);
++    return queue;
++  }
++
++  public synchronized Snapshot snapshot() {
++    Snapshot out = new Snapshot();
++    long now = System.nanoTime();
++    for (Queue track : tracks) track.addTo(out, now);
++    return out;
++  }
++
++  @Override
++  public synchronized void close() {
++    closed = true;
++    for (Queue track : tracks) track.close();
++    tracks.clear();
++  }
++
++  private static final class Packet {
++    final byte[] data;
++    final long at;
++    int offset;
++
++    Packet(byte[] data, long at) {
++      this.data = data;
++      this.at = at;
++    }
++  }
++
++  // One socket reader feeds all tracks and RTSP control messages. Never wait for capacity.
++  static final class Queue {
++    static final int MAX_BYTES = 4 * 1024 * 1024;
++    static final int MAX_PACKETS = 4096;
++    static final long MAX_NS = TimeUnit.SECONDS.toNanos(3);
++    private final ArrayDeque<Packet> packets = new ArrayDeque<>();
++    private int bytes;
++    private boolean overflow;
++    private boolean closed;
++
++    synchronized void offer(byte[] data, long now) {
++      if (closed || overflow || data.length == 0) return;
++      if (data.length > MAX_BYTES - bytes || packets.size() >= MAX_PACKETS || expired(now)) {
++        // Dropping a random slice and continuing would corrupt reference pictures. End the
++        // entire attempt through the normal Loader error path; the player owns reconnection.
++        overflow = true;
++        clear();
++        return;
++      }
++      packets.addLast(new Packet(data, now));
++      bytes += data.length;
++      notifyAll();
++    }
++
++    synchronized int read(byte[] dst, int offset, int length, long timeoutMs)
++        throws IOException, InterruptedException {
++      if (length == 0) return 0;
++      long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
++      while (!closed && !overflow && packets.isEmpty()) {
++        long left = end - System.nanoTime();
++        if (left <= 0) return -1;
++        TimeUnit.NANOSECONDS.timedWait(this, left);
++      }
++      if (closed) return -1;
++      if (overflow || expired(System.nanoTime())) {
++        overflow = true;
++        clear();
++        throw new IOException("RTP TCP backlog exceeded");
++      }
++      Packet p = packets.getFirst();
++      int n = Math.min(length, p.data.length - p.offset);
++      System.arraycopy(p.data, p.offset, dst, offset, n);
++      p.offset += n;
++      bytes -= n;
++      if (p.offset == p.data.length) packets.removeFirst();
++      return n;
++    }
++
++    synchronized void addTo(Snapshot out, long now) {
++      out.packets += packets.size();
++      out.bytes += bytes;
++      if (overflow) out.overflows++;
++      if (!packets.isEmpty()) {
++        out.ageMs = Math.max(out.ageMs, TimeUnit.NANOSECONDS.toMillis(now - packets.getFirst().at));
++      }
++    }
++
++    private boolean expired(long now) {
++      return !packets.isEmpty() && now - packets.getFirst().at > MAX_NS;
++    }
++
++    synchronized void close() {
++      closed = true;
++      clear();
++    }
++
++    private void clear() {
++      bytes = 0;
++      packets.clear();
++      notifyAll();
++    }
++  }
++}
+diff --git a/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java b/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
+index d745dbc..0f5beab 100644
 --- a/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
 +++ b/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
 @@ -17,8 +17,6 @@
  package androidx.media3.exoplayer.rtsp;
- 
+
  import static java.lang.Math.abs;
 -import static java.lang.Math.max;
 -import static java.lang.Math.min;
- 
+
  import androidx.annotation.GuardedBy;
  import androidx.annotation.Nullable;
-@@ -176,21 +174,9 @@
+@@ -176,21 +174,9 @@ import java.util.TreeSet;
     *     means that {@code sequenceNumber} is logically before {@code previousSequenceNumber}.
     */
    private static int calculateSequenceNumberShift(int sequenceNumber, int previousSequenceNumber) {
@@ -49,15 +168,16 @@ diff -ru java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java java/
 +    return (short) (sequenceNumber - previousSequenceNumber);
    }
  }
-diff -ru java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
+diff --git a/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java b/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
+index 587b005..835cdf8 100644
 --- a/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
 +++ b/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
-@@ -286,9 +286,13 @@
+@@ -286,9 +286,13 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
      }
- 
+
      discardBuffer(positionUs, /* toKeyframe= */ false);
 -    requestedSeekPositionUs = positionUs;
- 
+
 +    // Stream Viewer patch (as in Media3 1.12.0-rc02 and main): requestedSeekPositionUs is only set
 +    // for seeks that need an RTSP PLAY. Set before an in-buffer seek, it was never cleared (only a
 +    // PLAY response clears it), so getBufferedPositionUs() stayed at the seek position and the
@@ -67,23 +187,225 @@ diff -ru java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java java/androidx/
        switch (rtspClient.getState()) {
          case RtspClient.RTSP_STATE_READY:
            // PLAY request is sent, yet to receive the response. requestedSeekPositionUs stores the
-@@ -312,6 +316,7 @@
+@@ -308,7 +312,13 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+       }
+     }
+
+-    if (seekInsideBufferUs(positionUs)) {
++    requestedSeekPositionUs =
++        BufferedSeek.request(
++            positionUs,
++            rtspLoaderWrappers.size(),
++            i -> rtspLoaderWrappers.get(i).canceled,
++            i -> rtspLoaderWrappers.get(i).sampleQueue.seekTo(positionUs, loadingFinished));
++    if (requestedSeekPositionUs == C.TIME_UNSET) {
        return positionUs;
      }
- 
-+    requestedSeekPositionUs = positionUs;
-     pendingSeekPositionUs = positionUs;
- 
-     if (loadingFinished) {
-@@ -460,6 +465,11 @@
+
+@@ -458,14 +468,20 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
+    * @param positionUs The seek position in microseconds.
+    * @return Whether the in-buffer seek was successful for all loading RTSP tracks.
     */
-   private boolean seekInsideBufferUs(long positionUs) {
-     for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
-+      // Stream Viewer patch: a track that is not selected (audio, which the app turns off) never
-+      // gets samples, so checking it fails every in-buffer seek and sends an RTSP PLAY instead.
-+      if (rtspLoaderWrappers.get(i).canceled) {
-+        continue;
-+      }
-       SampleQueue sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
-       if (!sampleQueue.seekTo(positionUs, /* allowTimeBeyondBuffer= */ loadingFinished)) {
-         return false;
+-  private boolean seekInsideBufferUs(long positionUs) {
+-    for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
+-      SampleQueue sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
+-      if (!sampleQueue.seekTo(positionUs, /* allowTimeBeyondBuffer= */ loadingFinished)) {
+-        return false;
++  // Stream Viewer patch: disabled audio never gets samples. Only selected tracks can force PLAY.
++  static final class BufferedSeek {
++    interface TrackCheck {
++      boolean test(int index);
++    }
++
++    static long request(long positionUs, int count, TrackCheck canceled, TrackCheck seek) {
++      for (int i = 0; i < count; i++) {
++        if (!canceled.test(i) && !seek.test(i)) {
++          return positionUs;
++        }
+       }
++      return C.TIME_UNSET;
+     }
+-    return true;
+   }
+
+   private void maybeSetupTracks() {
+diff --git a/java/androidx/media3/exoplayer/rtsp/RtspMediaSource.java b/java/androidx/media3/exoplayer/rtsp/RtspMediaSource.java
+index f66e687..91abac3 100644
+--- a/java/androidx/media3/exoplayer/rtsp/RtspMediaSource.java
++++ b/java/androidx/media3/exoplayer/rtsp/RtspMediaSource.java
+@@ -74,6 +74,13 @@ public final class RtspMediaSource extends BaseMediaSource {
+     private SocketFactory socketFactory;
+     private boolean forceUseRtpTcp;
+     private boolean debugLoggingEnabled;
++    // Stream Viewer patch: optional owner for forced TCP receive queues.
++    @Nullable private RtpBacklog backlog;
++
++    public Factory setRtpBacklog(RtpBacklog backlog) {
++      this.backlog = backlog;
++      return this;
++    }
+
+     public Factory() {
+       timeoutMs = DEFAULT_TIMEOUT_MS;
+@@ -184,7 +191,7 @@ public final class RtspMediaSource extends BaseMediaSource {
+       return new RtspMediaSource(
+           mediaItem,
+           shouldForceUseRtpTcp(mediaItem)
+-              ? new TransferRtpDataChannelFactory(timeoutMs)
++              ? new TransferRtpDataChannelFactory(timeoutMs, backlog != null ? backlog : new RtpBacklog())
+               : new UdpDataSourceRtpDataChannelFactory(timeoutMs),
+           userAgent,
+           socketFactory,
+diff --git a/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannel.java b/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannel.java
+index a8b440a..12ea387 100644
+--- a/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannel.java
++++ b/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannel.java
+@@ -16,8 +16,6 @@
+ package androidx.media3.exoplayer.rtsp;
+
+ import static com.google.common.base.Preconditions.checkState;
+-import static java.lang.Math.min;
+-import static java.util.concurrent.TimeUnit.MILLISECONDS;
+
+ import android.net.Uri;
+ import androidx.annotation.Nullable;
+@@ -26,8 +24,7 @@ import androidx.media3.common.util.Util;
+ import androidx.media3.datasource.BaseDataSource;
+ import androidx.media3.datasource.DataSpec;
+ import androidx.media3.exoplayer.rtsp.RtspMessageChannel.InterleavedBinaryDataListener;
+-import java.util.Arrays;
+-import java.util.concurrent.LinkedBlockingQueue;
++import java.io.IOException;
+
+ /** An {@link RtpDataChannel} that transfers received data in-memory. */
+ /* package */ final class TransferRtpDataChannel extends BaseDataSource
+@@ -36,10 +33,10 @@ import java.util.concurrent.LinkedBlockingQueue;
+   private static final String DEFAULT_TCP_TRANSPORT_FORMAT =
+       "RTP/AVP/TCP;unicast;interleaved=%d-%d";
+
+-  private final LinkedBlockingQueue<byte[]> packetQueue;
++  // Stream Viewer patch: bounded per-track queue, including partial reads.
++  private final RtpBacklog.Queue packetQueue;
+   private final long pollTimeoutMs;
+
+-  private byte[] unreadData;
+   private int channelNumber;
+
+   /**
+@@ -48,11 +45,10 @@ import java.util.concurrent.LinkedBlockingQueue;
+    * @param pollTimeoutMs The number of milliseconds which {@link #read} waits for a packet to be
+    *     available. After the time has expired, {@link C#RESULT_END_OF_INPUT} is returned.
+    */
+-  public TransferRtpDataChannel(long pollTimeoutMs) {
++  public TransferRtpDataChannel(long pollTimeoutMs, RtpBacklog backlog) {
+     super(/* isNetwork= */ true);
+     this.pollTimeoutMs = pollTimeoutMs;
+-    packetQueue = new LinkedBlockingQueue<>();
+-    unreadData = new byte[0];
++    packetQueue = backlog.track();
+     channelNumber = C.INDEX_UNSET;
+   }
+
+@@ -85,7 +81,9 @@ import java.util.concurrent.LinkedBlockingQueue;
+   }
+
+   @Override
+-  public void close() {}
++  public void close() {
++    packetQueue.close();
++  }
+
+   @Nullable
+   @Override
+@@ -94,42 +92,17 @@ import java.util.concurrent.LinkedBlockingQueue;
+   }
+
+   @Override
+-  public int read(byte[] buffer, int offset, int length) {
+-    if (length == 0) {
+-      return 0;
+-    }
+-
+-    int bytesRead = 0;
+-    int bytesToRead = min(length, unreadData.length);
+-    System.arraycopy(unreadData, /* srcPos= */ 0, buffer, offset, bytesToRead);
+-    bytesRead += bytesToRead;
+-    unreadData = Arrays.copyOfRange(unreadData, bytesToRead, unreadData.length);
+-
+-    if (bytesRead == length) {
+-      return bytesRead;
+-    }
+-
+-    @Nullable byte[] data;
++  public int read(byte[] buffer, int offset, int length) throws IOException {
+     try {
+-      data = packetQueue.poll(pollTimeoutMs, MILLISECONDS);
+-      if (data == null) {
+-        return C.RESULT_END_OF_INPUT;
+-      }
++      return packetQueue.read(buffer, offset, length, pollTimeoutMs);
+     } catch (InterruptedException e) {
+       Thread.currentThread().interrupt();
+       return C.RESULT_END_OF_INPUT;
+     }
+-
+-    bytesToRead = min(length - bytesRead, data.length);
+-    System.arraycopy(data, /* srcPos= */ 0, buffer, offset + bytesRead, bytesToRead);
+-    if (bytesToRead < data.length) {
+-      unreadData = Arrays.copyOfRange(data, bytesToRead, data.length);
+-    }
+-    return bytesRead + bytesToRead;
+   }
+
+   @Override
+   public void onInterleavedBinaryDataReceived(byte[] data) {
+-    packetQueue.add(data);
++    packetQueue.offer(data, System.nanoTime());
+   }
+ }
+diff --git a/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannelFactory.java b/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannelFactory.java
+index b9a11b2..36edcfb 100644
+--- a/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannelFactory.java
++++ b/java/androidx/media3/exoplayer/rtsp/TransferRtpDataChannelFactory.java
+@@ -21,6 +21,8 @@ package androidx.media3.exoplayer.rtsp;
+   private static final int INTERLEAVED_CHANNELS_PER_TRACK = 2;
+
+   private final long timeoutMs;
++  // Stream Viewer patch: associate each channel with its source, never a global registry.
++  private final RtpBacklog backlog;
+
+   /**
+    * Creates a new instance.
+@@ -29,12 +31,17 @@ package androidx.media3.exoplayer.rtsp;
+    *     is treated as the end of input.
+    */
+   public TransferRtpDataChannelFactory(long timeoutMs) {
++    this(timeoutMs, new RtpBacklog());
++  }
++
++  TransferRtpDataChannelFactory(long timeoutMs, RtpBacklog backlog) {
+     this.timeoutMs = timeoutMs;
++    this.backlog = backlog;
+   }
+
+   @Override
+   public RtpDataChannel createAndOpenDataChannel(int trackId) {
+-    TransferRtpDataChannel dataChannel = new TransferRtpDataChannel(timeoutMs);
++    TransferRtpDataChannel dataChannel = new TransferRtpDataChannel(timeoutMs, backlog);
+     dataChannel.open(RtpUtils.getIncomingRtpDataSpec(trackId * INTERLEAVED_CHANNELS_PER_TRACK));
+     return dataChannel;
+   }
+diff --git a/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java b/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
+index bef5e5c..617ed26 100644
+--- a/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
++++ b/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
+@@ -336,7 +336,8 @@ import org.checkerframework.checker.nullness.qual.RequiresNonNull;
+         return;
+       }
+       // Check that this packet is in the sequence of the previous packet.
+-      int expectedSequenceNumber = (previousSequenceNumber + 1) % RtpPacket.MAX_SEQUENCE_NUMBER;
++      // Stream Viewer patch (androidx/media#3621, upstream commit f301528): wrap at 65536.
++      int expectedSequenceNumber = RtpPacket.getNextSequenceNumber(previousSequenceNumber);
+       if (packetSequenceNumber != expectedSequenceNumber) {
+         isCurrentAccessUnitCorrupted = true;
+         Log.w(

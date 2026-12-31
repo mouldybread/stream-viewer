@@ -312,11 +312,16 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
       }
     }
 
-    if (seekInsideBufferUs(positionUs)) {
+    requestedSeekPositionUs =
+        BufferedSeek.request(
+            positionUs,
+            rtspLoaderWrappers.size(),
+            i -> rtspLoaderWrappers.get(i).canceled,
+            i -> rtspLoaderWrappers.get(i).sampleQueue.seekTo(positionUs, loadingFinished));
+    if (requestedSeekPositionUs == C.TIME_UNSET) {
       return positionUs;
     }
 
-    requestedSeekPositionUs = positionUs;
     pendingSeekPositionUs = positionUs;
 
     if (loadingFinished) {
@@ -463,19 +468,20 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
    * @param positionUs The seek position in microseconds.
    * @return Whether the in-buffer seek was successful for all loading RTSP tracks.
    */
-  private boolean seekInsideBufferUs(long positionUs) {
-    for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
-      // Stream Viewer patch: a track that is not selected (audio, which the app turns off) never
-      // gets samples, so checking it fails every in-buffer seek and sends an RTSP PLAY instead.
-      if (rtspLoaderWrappers.get(i).canceled) {
-        continue;
-      }
-      SampleQueue sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
-      if (!sampleQueue.seekTo(positionUs, /* allowTimeBeyondBuffer= */ loadingFinished)) {
-        return false;
-      }
+  // Stream Viewer patch: disabled audio never gets samples. Only selected tracks can force PLAY.
+  static final class BufferedSeek {
+    interface TrackCheck {
+      boolean test(int index);
     }
-    return true;
+
+    static long request(long positionUs, int count, TrackCheck canceled, TrackCheck seek) {
+      for (int i = 0; i < count; i++) {
+        if (!canceled.test(i) && !seek.test(i)) {
+          return positionUs;
+        }
+      }
+      return C.TIME_UNSET;
+    }
   }
 
   private void maybeSetupTracks() {

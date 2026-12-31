@@ -73,7 +73,7 @@
     // recognised and the page is not redrawn.
     function cameraKey(list) {
         return JSON.stringify(sortCameras(Array.isArray(list) ? list : []).map(function (c) {
-            return [c.id, c.name, c.streamName, !!c.enabled, c.protocol, c.order];
+            return [c.id, c.name, c.streamName, !!c.enabled, c.protocol, c.order, c.lowPowerStreamName];
         }));
     }
 
@@ -104,19 +104,28 @@
     function formatPlayback(playback) {
         var p = playback && typeof playback === 'object' ? playback : {};
         var size = p.width && p.height ? p.width + '\u00D7' + p.height : null;
+        var nativePlayer = p.player === 'media3' || p.player === 'live';
         var dropped = p.droppedFrames === null || p.droppedFrames === undefined ? null
-            : (p.totalFrames === null || p.totalFrames === undefined ? String(p.droppedFrames)
+            : (nativePlayer || p.totalFrames === null || p.totalFrames === undefined ? String(p.droppedFrames)
                 : p.droppedFrames + ' of ' + p.totalFrames);
-        return [
+        var rows = [
             { label: 'Player', value: orDash(p.player) },
             { label: 'Transport', value: orDash(p.transport) },
             { label: 'Codec', value: orDash(p.codec) },
             { label: 'Size', value: orDash(size) },
             { label: 'Frame rate', value: orDash(typeof p.fps === 'number' ? Math.round(p.fps * 10) / 10 : null, ' fps') },
-            { label: 'Dropped frames', value: orDash(dropped) },
+            { label: p.player === 'live' ? 'Skipped units' : 'Dropped frames', value: orDash(dropped) },
             { label: 'Live-edge lag', value: orDash(p.liveEdgeLagMs, ' ms') },
             { label: 'Reconnects', value: orDash(p.reconnects) }
         ];
+        if (nativePlayer) {
+            rows.push({ label: 'Output frames', value: orDash(p.totalFrames) },
+                { label: 'First motion', value: orDash(p.firstMotionMs, ' ms') },
+                { label: 'Longest gap', value: orDash(p.maxFrameGapMs, ' ms') },
+                { label: 'Queue age', value: orDash(p.queueAgeMs, ' ms') },
+                { label: 'Decoder', value: orDash(p.decoder) });
+        }
+        return rows;
     }
 
     function pad(n) {
@@ -192,6 +201,15 @@
         main.appendChild(actionButton(doc, 'drag-handle', '\u22EE\u22EE', 'drag', id, HANDLE_DESCRIPTION));
         var info = make(doc, 'div', 'camera-info');
         info.appendChild(make(doc, 'h3', '', cam.name));
+        var sub = make(doc, 'input', 'low-power-stream');
+        sub.setAttribute('type', 'text');
+        sub.setAttribute('maxlength', '128');
+        sub.setAttribute('autocomplete', 'off');
+        sub.setAttribute('placeholder', 'Low-power stream (optional)');
+        sub.setAttribute('aria-label', 'Low-power stream for ' + cam.name);
+        sub.setAttribute('data-camera', id);
+        sub.value = cam.lowPowerStreamName || '';
+        info.appendChild(sub);
         main.appendChild(info);
         item.appendChild(main);
 

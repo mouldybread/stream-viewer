@@ -13,7 +13,7 @@ The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an An
 
 ## Smoke test
 
-- The service starts, the server answers `GET /api/health`, and the access code exists.
+- The service starts, the server answers `GET /api/health`, and the access code exists. Both `GET /api/status` and `GET /api/settings` report `live` on a fresh install.
 - The request guard on a real Android: no code is 401, a forwarded address grants nothing, an unknown `Host` is 403, `PUT` is 405, a foreign `Origin` on a `POST` is 403, a declared body over 64 KiB is 413.
 - Sign-in sets `sv_session` with `HttpOnly` and `SameSite=Strict`, the cookie alone works, and a signed-out cookie is refused.
 - Routes: save and read cameras, a camera id with a quote is 400, an unknown id is 404, `POST /api/discover` and `POST /api/config` refuse a public address, `POST /api/stop` while idle is 200, `GET /api/settings` and `GET /api/burn-in/status`.
@@ -26,7 +26,7 @@ The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an An
 
 `scripts/ci/fake-go2rtc/` runs on the runner:
 
-- **mediamtx** serves RTSP on port 8554, which is where the Media3 player reads. One ffmpeg per camera (`cam1`, `cam2`) publishes a generated H.264 picture (640x360, 15 fps, baseline profile).
+- **mediamtx** serves RTSP on port 8554 for Live and Media3. One ffmpeg per camera (`cam1`, `cam2`) publishes a generated H.264 picture (640x360, 15 fps, baseline profile).
 - **`api.py`** answers `GET /api/streams` on port 1984 like go2rtc does and logs every request with a timestamp. Every other path is a 404, so the WebView stream page finds no stream and retries.
 - **`hook.sh`** is run by mediamtx when a client starts or stops reading, and writes `<epoch seconds> open|close <camera>` to an event log. That is how the tests count RTSP sessions.
 - The emulator reaches the runner as `10.0.2.2`. It is a private address, so the app accepts it as the go2rtc address.
@@ -37,6 +37,7 @@ Each scenario starts the app fresh. If the system killed the app process during 
 
 - `POST /api/discover` with the fake address answers 200, lists `cam1` and `cam2`, and returns no source URL. The test then waits until the address is in the app's preferences file. An unknown `player` value is 400 and names the field; `media3` is saved.
 - **Play and stop:** `/api/status` reports `playback.codec` `h264`, the saved and the used player are `media3`, the fake server sees a reader, and after `POST /api/stop` the RTSP session closes and nothing is playing.
+- **Live:** wait for first motion and a later rising output count on cam1, stop, then repeat with cam2 as its low-power source. Check the logical camera stays cam1, the active player stays Live and only the intended reader opens and closes. An absent stream must hand off to Media3 without changing the saved Live setting. These are correctness checks, not speed thresholds.
 - **Tour:** a tour with a 5 second interval moves from one camera to the next and comes back. The event log never shows more than one open RTSP session, so the old stream is closed before the next one opens, and every session is closed after stop.
 - **Unplugged camera:** with the publisher stopped while Media3 plays, the app tries RTSP again after about 5 seconds and again 10 seconds later, then gives up. `/api/status` then reports the WebView as the player in use (`playback.player`) while the saved `player` stays `media3`, `/api/logs` has `Media3 failed for cam1`, and no more RTSP connections follow. The mediamtx log has whole seconds, so a connection opened just before the unplug can show up next to it; connections less than 3 seconds after the unplug are not counted as retries.
 - **Launch intents:** a cold start with `--ei camera_name 1` plays the camera named `1`. An intent with `--es camera_name PlayTwo` while `cam1` plays switches to it, and never more than one RTSP session is open.
@@ -44,6 +45,65 @@ Each scenario starts the app fresh. If the system killed the app process during 
 - **Stop during a burn-in blank:** the stream does not come back after the blank, and no camera opens.
 - **Burn-in turned off during a blank:** the display comes back within seconds, not after the 40 second blank, and the stream plays again.
 - **WebView retries:** with the player set to `webview` and go2rtc refusing the stream socket, the page asks again after 5, 10 and 20 seconds (the gaps grow), and stops asking after `POST /api/stop`.
+
+## Comparing Live and Media3
+
+Use a fresh **disposable emulator only**. The comparison changes the camera list, player,
+sleep and burn-in settings and restarts the app. Use the same debug APK, AVD, orientation,
+host load and fixture for every pair. This requires Linux, Android platform-tools, curl, Python 3,
+FFmpeg with libx264 and the same MediaMTX binary as the emulator job. No physical-device mode
+exists. The script checks the opt-in flag, explicit emulator serial and QEMU property before
+installing, forwarding a port or changing any settings.
+
+```sh
+export ANDROID_SERIAL=emulator-5554 MEDIAMTX_BIN=/path/to/mediamtx
+bash gradlew :app:assembleDebug
+bash scripts/ci/live-benchmark.sh --disposable-emulator app/build/outputs/apk/debug/app-debug.apk
+for profile in short long; do
+  PROFILE=$profile bash scripts/ci/live-benchmark.sh --disposable-emulator --installed
+done
+```
+
+By default a private loopback fixture serves the same moving H.264 cam1 (640x360, 15 fps,
+one-second GOP) to each player. To borrow a running fixture, export its `FAKE_GO2RTC_DIR`
+and append `--existing-fixture`. Do not run other clients against it. The harness does not stop a
+borrowed fixture. `--installed` requires the matching debug build. The default is three pairs
+(`RUNS=3`) in alternating order, 15 seconds each after motion (`STEADY_SECONDS=15`).
+Use `LIVE_FIRST=1 RUNS=1` for a live-first diagnostic, not for a performance decision.
+`PROFILE=standard` is the unchanged Media3 default; short and long only affect Media3.
+
+If the emulator has no route to `10.0.2.2`, prefix the command with `USE_ADB_REVERSE=1`.
+This points go2rtc at `http://127.0.0.1:1984` on the emulator and routes TCP ports 8554
+(RTSP) and 1984 (HTTP) to the host through ADB. Existing reverse mappings are not replaced.
+On exit, including a partial setup failure, only mappings created by this run are removed.
+Use the same transport for both players and all profiles; ADB adds its own overhead.
+
+Read the per-trial JSON and final medians. Startup is the time from opening the attempt to a
+later output timestamp, not just decoder configuration or the first picture. Output must
+continue during the sample. Wrong player, session overlap, a restart, overflow or missing
+motion invalidates the run. A final request for an absent camera checks Live to Media3
+fallback without changing the saved player. Compare maximum gaps, output per second and
+decoder names. Native drops are separate from output: Media3 reports renderer drops, Live
+counts discarded units including pre-keyframe skips. Queue depth is packets versus access
+units. Process CPU is user plus system ticks per wall second, not whole-system CPU; PSS is
+a single end-of-trial process snapshot in KiB. Missing measurements stay null. Status samples
+come from periodic ticks, so use long steady windows and treat small differences as noise.
+
+Live is the app default. Media3 with standard buffers remains the comparison baseline.
+The [12-hour steady and 12-hour tour tests](tv-bench.md#unattended-suite) were skipped
+for this default change, so long-run reliability remains unverified.
+
+A candidate needs at least **25% lower
+median time to motion or 20% lower median CPU or PSS** against standard, with no reliability
+loss: no new freezes, retries, overflow, crashes, session leaks, fallback on healthy input,
+worse gaps or reduced steady output. Check every trial, not just medians. A failed trial is
+not a speedup. An emulator cannot establish hardware decoding, display latency, power, thermal
+behavior, vendor codec quirks or long-run reliability. These remain separate hardware gates.
+
+Run `python3 -B scripts/ci/test_live_results.py` to check the guard and analysis without ADB.
+PRs into main also run `bash scripts/ci/live-jvm.sh` in the build job against generated H.264
+and H.265 on a separate loopback port. That verifies assembly and FFmpeg decode, not Android
+MediaCodec output. The A/B performance comparison is manual, not a shared-runner speed gate.
 
 ## Performance and memory tests
 

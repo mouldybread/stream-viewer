@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove"/>
+    <application android:label="Stream Viewer Bench" android:allowBackup="false"
+        tools:replace="android:label,android:allowBackup">
+        <receiver android:name=".service.BootReceiver" tools:node="remove"/>
+        <receiver android:name=".service.WatchdogReceiver" tools:node="remove"/>
+        <receiver android:name=".service.ScreenAdminReceiver" tools:node="remove"/>
+    </application>
+</manifest>

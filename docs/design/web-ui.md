@@ -51,7 +51,7 @@ Every control is a button, link or form field, so Tab and the D-pad reach it. `:
 
 ## Playback section
 
-The page shows the saved player (`webview` or `media3`) and low-power setting, saves them with `POST /api/settings`, and shows the `playback` object of `/api/status` (player in use, transport, codec, size, frame rate, dropped frames, live-edge lag, reconnects). A value the player does not know is shown as a dash. A setting applies to the next camera that starts. Low-power mode is saved but changes nothing yet (see `playback.md`).
+The selector lists Live RTSP (default), Media3 and WebView. It displays the device's configured `player`, not the temporary fallback in `playback.player`. Changes to the player and low-power mode are saved with `POST /api/settings` and apply to the next camera that starts. Low-power mode tries the camera's optional sub-stream (see `playback.md`). The page also shows the active player, transport, codec, size, frame rate, dropped frames, live-edge lag and reconnects from `/api/status`. A dash means the value is unknown.
 
 ## Tests
 
@@ -66,7 +66,6 @@ None of this runs a browser. `app.js` is checked only through the structural tes
 
 ## Not done
 
-- Sub-stream choice per camera (the player has no sub-stream support yet).
 - Per-camera create, update and delete endpoints.
 - A screenshot in the README.
 - The idle placeholder on the device screen keeps its own dark colours; the stream page overlay is already hidden while playing (P4c).

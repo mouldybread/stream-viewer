@@ -1,12 +1,24 @@
 package com.tpn.streamviewer.player
 
+import com.tpn.streamviewer.CameraConfig
+
 /** What the screen asks a player to show. */
 data class PlayRequest(
     val go2rtcUrl: String,
     val streamName: String,
     val protocol: String,
-    val lowPower: Boolean = false
-)
+    val lowPower: Boolean = false,
+    val sourceName: String = streamName
+) {
+    val usingAlternate get() = sourceName != streamName
+
+    fun resolve(cameras: List<CameraConfig>): PlayRequest {
+        val alternate = if (lowPower) cameras.firstOrNull { it.streamName == streamName }?.lowPowerStreamName else null
+        return copy(sourceName = alternate?.takeIf { it.isNotBlank() } ?: streamName)
+    }
+
+    fun normal() = copy(lowPower = false, sourceName = streamName)
+}
 
 /** Where a player is in its life, reported to whoever owns it. */
 enum class PlayerPhase { IDLE, CONNECTING, PLAYING, BACKOFF, FAILED }

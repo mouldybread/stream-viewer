@@ -2,6 +2,8 @@ package com.tpn.streamviewer.player
 
 /** Playback state that MainActivity kept in private fields, shared by the player classes. */
 class PlayerState {
+    internal val gate = PlaybackGate()
+    internal var profile = BufferProfile.STANDARD
     var currentGo2rtcUrl: String = ""
     var currentStreamName: String = ""
     var currentProtocol: String = "mse"
@@ -9,7 +11,7 @@ class PlayerState {
     var lastStreamActivity = 0L
     var lastErrorRecoveryTime = 0L
 
-    /** The latest metrics the stream page sent. Written from the WebView's JavaScript thread. */
+    /** The latest metrics the current stream page sent, published on the main thread. */
     @Volatile
     var webMetrics: PlaybackMetrics = PlaybackMetrics.NONE
 

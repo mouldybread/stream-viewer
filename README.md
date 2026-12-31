@@ -37,7 +37,8 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 
 - Automatically indexes cameras from your go2rtc server
 - WebRTC and MSE playback, with automatic fallback
-- Media3 player over RTSP with automatic fallback
+- Live RTSP by default for H.264 and H.265 video. It uses Android MediaCodec directly and falls back to Media3, then WebView, per camera. An explicitly saved player choice is kept on upgrade.
+- Optional low-power stream per camera: enter an existing go2rtc stream name below the camera and turn on Low-power mode. The normal feed remains the fallback.
 - Live playback numbers
 - Camera tour mode
 - Burn-in mitigation
@@ -114,7 +115,7 @@ There are two ways to connect to Home Assistant. They can be used together.
 
 Without the signing variables (`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` and a keystore file) the release build is unsigned. The version comes from the git tag; `./gradlew printVersion` shows it. Releases are described in [docs/releasing.md](docs/releasing.md).
 
-Run the unit tests with `./gradlew :app:testDebugUnitTest`. Pull requests also run the web tests, the API contract check, CodeQL and emulator tests on Android TV images (see [docs/design/emulator-tests.md](docs/design/emulator-tests.md)).
+Run the unit tests with `bash gradlew :app:testDebugUnitTest :media3-exoplayer-rtsp:testDebugUnitTest`. Pull requests into main also run the web tests, the API contract check, CodeQL, synthetic H.264/H.265 decode checks and emulator tests on Android TV images. See [emulator tests and the disposable-emulator Live comparison](docs/design/emulator-tests.md#comparing-live-and-media3) for setup, metrics and limitations.
 
 ## Documentation
 

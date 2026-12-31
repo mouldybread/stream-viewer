@@ -118,7 +118,31 @@ jobs:
           echo "ESPHOME_INTEROP=1" >> "$GITHUB_ENV"
 
       - name: Unit tests
-        run: bash ./gradlew --stacktrace :app:testDebugUnitTest
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest :media3-exoplayer-rtsp:testDebugUnitTest
+
+      # The fake go2rtc: ffmpeg from the runner's package source, and mediamtx from its release
+      # page, checked against a pinned SHA-256 (linux_amd64). Dependabot cannot update these two:
+      # change the version and the checksum together.
+      - &install-video-fixture
+        name: Install ffmpeg and mediamtx
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        env:
+          MEDIAMTX_VERSION: v1.22.1
+          MEDIAMTX_SHA256: 654fefeaefacec7af6b439ab918cddef24189111a50a6df23ee29aa0c0c31d13
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          curl -fsSL -o "$RUNNER_TEMP/mediamtx.tar.gz" "https://github.com/bluenviron/mediamtx/releases/download/${MEDIAMTX_VERSION}/mediamtx_${MEDIAMTX_VERSION}_linux_amd64.tar.gz"
+          echo "${MEDIAMTX_SHA256}  $RUNNER_TEMP/mediamtx.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/mediamtx"
+          tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$RUNNER_TEMP/mediamtx" mediamtx
+          echo "MEDIAMTX_BIN=$RUNNER_TEMP/mediamtx/mediamtx" >> "$GITHUB_ENV"
+          ffmpeg -hide_banner -version | head -n 1
+          "$RUNNER_TEMP/mediamtx/mediamtx" --version
+
+      - name: Decode live RTSP access units with FFmpeg
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        run: bash scripts/ci/live-jvm.sh
 
       - name: Assemble debug
         run: bash ./gradlew --stacktrace :app:assembleDebug
@@ -160,6 +184,9 @@ jobs:
       - name: Web tests (page, theme, polling, actions, stream page)
         run: node --test app/src/test/web/*.test.js
 
+      - name: Live benchmark guard and metrics
+        run: python3 -B scripts/ci/test_live_results.py
+
       - name: API contract check
         run: python3 scripts/ci/ha-contract.py
 
@@ -194,23 +221,7 @@ jobs:
           name: debug-apk
           path: apk
 
-      # The fake go2rtc: ffmpeg from the runner's package source, and mediamtx from its release
-      # page, checked against a pinned SHA-256 (linux_amd64). Dependabot cannot update these two:
-      # change the version and the checksum together.
-      - name: Install ffmpeg and mediamtx
-        env:
-          MEDIAMTX_VERSION: v1.22.1
-          MEDIAMTX_SHA256: 654fefeaefacec7af6b439ab918cddef24189111a50a6df23ee29aa0c0c31d13
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ffmpeg
-          curl -fsSL -o "$RUNNER_TEMP/mediamtx.tar.gz" "https://github.com/bluenviron/mediamtx/releases/download/${MEDIAMTX_VERSION}/mediamtx_${MEDIAMTX_VERSION}_linux_amd64.tar.gz"
-          echo "${MEDIAMTX_SHA256}  $RUNNER_TEMP/mediamtx.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/mediamtx"
-          tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$RUNNER_TEMP/mediamtx" mediamtx
-          echo "MEDIAMTX_BIN=$RUNNER_TEMP/mediamtx/mediamtx" >> "$GITHUB_ENV"
-          ffmpeg -hide_banner -version | head -n 1
-          "$RUNNER_TEMP/mediamtx/mediamtx" --version
+      - *install-video-fixture
 
       - name: Enable KVM
         run: |

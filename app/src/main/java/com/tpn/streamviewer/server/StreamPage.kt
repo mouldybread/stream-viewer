@@ -19,7 +19,7 @@ internal class StreamPage(
     private fun readAsset(name: String): String =
         context.assets.open(name).bufferedReader().use { it.readText() }
 
-    fun getStreamHtml(streamUrl: String, streamName: String, protocol: String): String {
+    fun getStreamHtml(streamUrl: String, streamName: String, protocol: String, token: Int): String {
         return try {
             val lowPower = PlayerSettings(
                 context.getSharedPreferences("stream_settings", Context.MODE_PRIVATE)
@@ -28,7 +28,7 @@ internal class StreamPage(
                 readAsset("stream.html"),
                 readAsset("player/stream.css"),
                 readAsset("player/stream.js"),
-                StreamPageBuilder.configJson(streamUrl, streamName, protocol, lowPower)
+                StreamPageBuilder.configJson(streamUrl, streamName, protocol, lowPower, token)
             )
 
             if (html.contains("stun.l.google")) {

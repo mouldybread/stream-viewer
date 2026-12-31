@@ -28,8 +28,9 @@ class StreamPageBridge(
 
     @Suppress("unused")
     @JavascriptInterface
-    fun onStreamPlaying() {
+    fun onStreamPlaying(token: Int) {
         activity.runOnUiThread {
+            if (token != state.gate.webGeneration) return@runOnUiThread
             state.lastStreamActivity = System.currentTimeMillis()
             Log.d(tag, "Stream heartbeat received")
 
@@ -42,28 +43,40 @@ class StreamPageBridge(
     /** The page's own state: idle, connecting, playing, backoff or stopped. */
     @Suppress("unused")
     @JavascriptInterface
-    fun onStreamState(pageState: String?) {
-        when (pageState) {
-            "connecting", "backoff" -> if (state.pageRecoveringSince == 0L) {
-                state.pageRecoveringSince = System.currentTimeMillis()
+    fun onStreamState(pageState: String?, token: Int) {
+        activity.runOnUiThread {
+            if (token != state.gate.webGeneration) return@runOnUiThread
+            // A failed optional feed must not trap the page in its own retry loop.
+            if (pageState == "backoff" && state.gate.latest?.usingAlternate == true) {
+                recover()
+                return@runOnUiThread
             }
-            "playing", "stopped", "idle" -> state.pageRecoveringSince = 0L
-            else -> Unit
+            when (pageState) {
+                "connecting", "backoff" -> if (state.pageRecoveringSince == 0L) {
+                    state.pageRecoveringSince = System.currentTimeMillis()
+                }
+                "playing", "stopped", "idle" -> state.pageRecoveringSince = 0L
+                else -> Unit
+            }
         }
     }
 
     /** A JSON object with the page's playback numbers; see PlaybackMetricsParser. */
     @Suppress("unused")
     @JavascriptInterface
-    fun onPlaybackMetrics(json: String?) {
-        state.webMetrics = PlaybackMetricsParser.parse(json, PlayerKind.WEBVIEW)
+    fun onPlaybackMetrics(json: String?, token: Int) {
+        val metrics = PlaybackMetricsParser.parse(json, PlayerKind.WEBVIEW)
+        activity.runOnUiThread {
+            if (token == state.gate.webGeneration) state.webMetrics = metrics
+        }
     }
 
     @Suppress("unused")
     @JavascriptInterface
-    fun onStreamError(message: String) {
+    fun onStreamError(message: String, token: Int) {
         activity.runOnUiThread {
-            Log.e(tag, "Stream error from JS: $message")
+            if (token != state.gate.webGeneration) return@runOnUiThread
+            if (!com.tpn.streamviewer.BuildConfig.TV_BENCH) Log.e(tag, "Stream error from JS: $message")
             serverProvider()?.addLog("Stream error: $message")
 
             // IGNORING EXPECTED TEARDOWN ERRORS

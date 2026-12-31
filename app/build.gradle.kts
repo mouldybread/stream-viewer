@@ -70,12 +70,15 @@ val releaseSigningAvailable: Boolean =
     listOf("KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all { !System.getenv(it).isNullOrEmpty() } &&
         file(keystorePath).exists()
 
+val tvBench = providers.gradleProperty("tvBench").orNull == "true"
+
 android {
     namespace = "com.tpn.streamviewer"
     compileSdk = 36
 
     defaultConfig {
         applicationId = "com.tpn.streamviewer"
+        buildConfigField("boolean", "TV_BENCH", "false")
         minSdk = 28
         targetSdk = 36
         versionCode = appVersionCode
@@ -100,7 +103,16 @@ android {
         }
     }
 
+    if (tvBench) {
+        sourceSets.getByName("debug").manifest.srcFile("src/tvBench/AndroidManifest.xml")
+    }
     buildTypes {
+        getByName("debug") {
+            if (tvBench) {
+                applicationIdSuffix = ".bench"
+                buildConfigField("boolean", "TV_BENCH", "true")
+            }
+        }
         getByName("release") {
             isMinifyEnabled = false
             proguardFiles(
@@ -127,6 +139,8 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    // The manifest directly references InitializationProvider; make it visible to lint too.
+    implementation(libs.androidx.startup)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.activity)

@@ -85,6 +85,15 @@ status_is() { # json-path wanted
     [ "$(json "$1")" = "$2" ]
 }
 
+# All predicates refer to one response. A configured decoder is not motion.
+native_motion() { # player logical-stream previous-frame-count
+    local frames
+    status_is playback.player "$1" || return 1
+    frames=$(json playback.totalFrames)
+    [[ $(json player) == "$1" && $(json playing) == true && $(json streamName) == "$2" &&
+       $(json playback.firstMotionMs) =~ ^[0-9]+$ && $frames =~ ^[0-9]+$ && $frames -gt $3 ]]
+}
+
 health_ok() {
     [ "$(http "$BASE/api/health")" = "200" ]
 }

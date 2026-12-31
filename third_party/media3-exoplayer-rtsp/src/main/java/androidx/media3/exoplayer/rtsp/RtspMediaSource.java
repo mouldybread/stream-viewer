@@ -74,6 +74,13 @@ public final class RtspMediaSource extends BaseMediaSource {
     private SocketFactory socketFactory;
     private boolean forceUseRtpTcp;
     private boolean debugLoggingEnabled;
+    // Stream Viewer patch: optional owner for forced TCP receive queues.
+    @Nullable private RtpBacklog backlog;
+
+    public Factory setRtpBacklog(RtpBacklog backlog) {
+      this.backlog = backlog;
+      return this;
+    }
 
     public Factory() {
       timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -184,7 +191,7 @@ public final class RtspMediaSource extends BaseMediaSource {
       return new RtspMediaSource(
           mediaItem,
           shouldForceUseRtpTcp(mediaItem)
-              ? new TransferRtpDataChannelFactory(timeoutMs)
+              ? new TransferRtpDataChannelFactory(timeoutMs, backlog != null ? backlog : new RtpBacklog())
               : new UdpDataSourceRtpDataChannelFactory(timeoutMs),
           userAgent,
           socketFactory,

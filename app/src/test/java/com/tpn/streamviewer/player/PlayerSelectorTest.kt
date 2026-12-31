@@ -9,7 +9,7 @@ class PlayerSelectorTest {
 
     @Test
     fun usesTheGlobalDefaultWhenThereIsNoOverride() {
-        assertEquals(PlayerKind.MEDIA3, selector.choose("cam1"))
+        assertEquals(PlayerKind.DEFAULT, selector.choose("cam1"))
         selector.globalDefault = PlayerKind.WEBVIEW
         assertEquals(PlayerKind.WEBVIEW, selector.choose("cam1"))
     }

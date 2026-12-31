@@ -16,7 +16,7 @@ The server runs in a background service with a notification, so it answers when 
 - `POST /api/config` - Configure stream
 - `GET /api/status` - What is playing, the player in use, the saved settings and the playback numbers
 - `POST /api/stop` - Stop playback and any tour, and return to the idle screen
-- `GET /api/settings`, `POST /api/settings` - Player (WebView or Media3), low-power mode and tour interval
+- `GET /api/settings`, `POST /api/settings` - Player (Live, Media3 or WebView), low-power mode and tour interval
 
 ### Tour
 - `POST /api/tour/start` - Start camera tour
@@ -106,7 +106,7 @@ curl.exe -X POST -b cookies.txt http://<DEVICE_IP>:9090/api/logout
 
 ### GET /api/cameras
 
-Returns an array of `{id, name, streamName, enabled, protocol, order}`.
+Returns an array of `{id, name, streamName, enabled, protocol, order}` with optional `lowPowerStreamName`. This is the name of another existing go2rtc stream, not a source URL.
 
 Required fields: none
 
@@ -126,7 +126,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera-names
 
 ### POST /api/cameras
 
-Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `mse`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`. 500 when the list could not be written.
+Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `lowPowerStreamName` (same validation as `streamName`; omitted, null or blank clears it), `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `mse`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`. 500 when the list could not be written.
 
 Required fields: none
 
@@ -194,7 +194,11 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/scan-cam
 
 ### GET /api/status
 
-Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower`, `tourInterval` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player`, `lowPower` and `tourInterval` are the saved settings (see `GET /api/settings`). `playback` says what the screen is doing and has `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. `playback.player` is the player in use (`webview` or `media3`), which differs from `player` when the Media3 player failed for a camera and the app fell back to the WebView. A value that cannot be measured is `null`, never a guess. The Media3 player reports everything except `totalFrames`, and `transport` is `rtp-tcp`. The WebView reports what the stream page measures: the frame counters, `fps`, the size, `codec`, `transport` (`webrtc` or `mse`), `liveEdgeLagMs` (MSE only) and `reconnects`; right after a start only `player` is set until the page's first report. See `docs/design/playback.md`.
+Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower`, `tourInterval` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player`, `lowPower` and `tourInterval` are the saved settings (see `GET /api/settings`). `playback` says what the screen is doing and has `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. `playback.player` is the player in use (`webview`, `media3` or `live`), which differs from `player` after a fallback. A value that cannot be measured is `null`, never a guess. The Media3 player reports actual video outputs, and `transport` is `rtp-tcp`. The WebView reports what the stream page measures: the frame counters, `fps`, the size, `codec`, `transport` (`webrtc` or `mse`), `liveEdgeLagMs` (MSE only) and `reconnects`; right after a start only `player` is set until the page's first report. See `docs/design/playback.md`.
+
+Native metrics also include `decoder`, `firstFrameMs`, `firstMotionMs`, `maxFrameGapMs`, `bufferedMs`, `queueBytes`, `queueDepth`, `queueAgeMs` and `queueOverflows`. Frame count, arrival rate and gaps measure frames sent to the surface for the current decoder attempt, not panel refresh or the advertised frame rate. Startup is measured from opening the attempt to first output and first later presentation timestamp. The receive queue is sampled, not a peak. Unavailable values are null.
+
+Native `droppedFrames` is **not** a subset of `totalFrames`. Media3 counts reported renderer drops. Live counts skipped access units, including loss recovery, queue eviction and waiting for a keyframe. Compare steady output and gaps rather than ranking the two players by raw drop counts.
 
 Required fields: none
 
@@ -264,7 +268,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" 
 
 ### GET /api/settings
 
-Returns the saved playback settings: `player` (`webview` or `media3`; default `media3`) , `lowPower` (true or false; default false) and `tourInterval` (seconds per camera, 5 to 3600; default 10), the same value as the Tour interval in Home Assistant.
+Returns the playback settings: `player` (`live`, `media3` or `webview`; default `live`), `lowPower` (true or false; default false) and `tourInterval` (seconds per camera, 5 to 3600; default 10), the same value as the Tour interval in Home Assistant. The default applies when no valid player was saved. An explicit choice survives upgrades and camera-specific fallback.
 
 Required fields: none
 
@@ -274,7 +278,11 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/settings
 
 ### POST /api/settings
 
-Saves one or more settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false; `tourInterval` is a whole number of seconds from 5 to 3600, the time each camera is shown by a tour, which the page and Home Assistant share. A field that is left out keeps its value. 400 when no field is sent or a value is not allowed. Returns `player`, `lowPower` and `tourInterval`. The setting is read when a stream starts, so it applies to the next camera that starts, not to the one on screen. With `media3` the device plays the stream over RTSP from go2rtc (port 8554 must be reachable from the device); if that fails three times in a row for a camera, the app plays that camera with the WebView for 30 minutes and then tries Media3 again. `lowPower` is saved but changes nothing yet.
+Saves one or more settings. `player` is `live`, `media3` or `webview`, in any letter case; `lowPower` is true or false; `tourInterval` is a whole number of seconds from 5 to 3600, the time each camera is shown by a tour, which the page and Home Assistant share. A field that is left out keeps its value. 400 when no field is sent or a value is not allowed. Returns `player`, `lowPower` and `tourInterval`. The setting is read when a stream starts, so it applies to the next camera that starts, not to the one on screen.
+
+Both native players need RTSP port 8554 on go2rtc. The default `live` player accepts RTSP/TCP H.264 or H.265 video only. Unsupported input or exhausted retries send that camera to Media3. Three consecutive Media3 failures send it to WebView. Each failed player is skipped for that camera for 30 minutes. Choosing `media3` skips Live, and choosing `webview` skips both native players.
+
+When `lowPower` is enabled, both native and WebView players try `lowPowerStreamName` on the first matching saved camera. If absent or unavailable, playback uses the normal stream. Status, tour and control commands retain the original `streamName`.
 
 Required fields: none
 
@@ -368,6 +376,6 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - `protocol` accepts only `mse`, `webrtc` and `auto`.
 - `GET /api/camera-names` replaces commas inside names with spaces.
 - The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
-- `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. Media3 is the default player; send `player: webview` to use the WebView instead. A player that was saved earlier is kept.
+- `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. Live replaces Media3 as the default. Send `{"player":"media3"}` to start with Media3 or `{"player":"webview"}` for WebView. A player that was saved earlier is kept.
 - New cameras from `POST /api/add-stream`, `POST /api/scan-cameras` and the web page's Discover Cameras use `webrtc` unless a protocol is given.
 - The `/api/esphome/` routes are new: `GET /api/esphome/status`, `POST /api/esphome/settings`, `GET /api/esphome/key` and `POST /api/esphome/regenerate-key`. They are additions; nothing was removed.
