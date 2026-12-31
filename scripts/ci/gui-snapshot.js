@@ -63,7 +63,7 @@ const STATUS = {
 };
 const TOUR = { active: false };
 const BURN_IN = { enabled: true };
-const ESPHOME_STATUS = { enabled: true, running: true, name: 'stream-viewer-1a2b', port: 6053, clients: 1 };
+const ESPHOME_STATUS = { enabled: true, running: true, name: 'stream-viewer-1a2b', port: 6055, clients: 1 };
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8',

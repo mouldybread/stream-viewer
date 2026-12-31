@@ -29,7 +29,7 @@ function fakeClock() {
 
 function setup(overrides = {}) {
     const clock = fakeClock();
-    const state = { enabled: false, running: false, name: 'stream-viewer-1a2b', port: 6053, clients: 1, key: KEY1 };
+    const state = { enabled: false, running: false, name: 'stream-viewer-1a2b', port: 6055, clients: 1, key: KEY1 };
     const calls = [];
     const views = [];
     const reports = [];
@@ -109,9 +109,9 @@ test('a status body is cut down to the fields the box shows', () => {
     assert.equal(Esphome.readStatus(null), null);
     assert.equal(Esphome.readStatus('x'), null);
     assert.deepEqual(Esphome.readStatus({ enabled: 'yes', port: 'x', key: 'must not be kept' }),
-        { enabled: false, running: false, name: '', port: 6053, clients: 0 });
-    assert.deepEqual(Esphome.readStatus({ enabled: true, running: true, name: 'n', port: 6053, clients: 2 }),
-        { enabled: true, running: true, name: 'n', port: 6053, clients: 2 });
+        { enabled: false, running: false, name: '', port: 6055, clients: 0 });
+    assert.deepEqual(Esphome.readStatus({ enabled: true, running: true, name: 'n', port: 6055, clients: 2 }),
+        { enabled: true, running: true, name: 'n', port: 6055, clients: 2 });
 });
 
 // --- The controller ------------------------------------------------------------
@@ -119,7 +119,7 @@ test('a status body is cut down to the fields the box shows', () => {
 test('refresh shows the status and never a key', async () => {
     const t = setup();
     assert.equal(await t.controller.refresh(), true);
-    assert.deepEqual(t.last().status, { enabled: false, running: false, name: 'stream-viewer-1a2b', port: 6053, clients: 1 });
+    assert.deepEqual(t.last().status, { enabled: false, running: false, name: 'stream-viewer-1a2b', port: 6055, clients: 1 });
     assert.equal(t.last().key, null);
     assert.ok(!JSON.stringify(t.views).includes(KEY1));
 });

@@ -10,7 +10,7 @@
     // How long a shown key stays on the page, and how long the second press of Regenerate waits.
     var KEY_SHOWN_MS = 60000;
     var ARM_MS = 3000;
-    var DEFAULT_PORT = 6053;
+    var DEFAULT_PORT = 6055;
 
     // The switch label for a status from /api/esphome/status.
     function describe(status) {

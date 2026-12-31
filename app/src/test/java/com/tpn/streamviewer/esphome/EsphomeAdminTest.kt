@@ -52,7 +52,7 @@ class EsphomeAdminTest {
         assertFalse(status.enabled)
         assertFalse(status.running)
         assertTrue(Regex("stream-viewer-[0-9a-f]{4}").matches(status.name))
-        assertEquals(6053, status.port)
+        assertEquals(6055, status.port)
         assertEquals(0, status.clients)
     }
 
@@ -85,13 +85,13 @@ class EsphomeAdminTest {
 
     @Test
     fun aRunningServerShowsThePortItReallyBound() {
-        val rig = Rig(FakeLink(port = 6055))
-        assertEquals(6055, rig.admin.status().port)
+        val rig = Rig(FakeLink(port = 6056))
+        assertEquals(6056, rig.admin.status().port)
     }
 
     @Test
     fun aServerThatIsNotAliveShowsThePreferredPort() {
-        val rig = Rig(FakeLink(alive = false, port = 6055))
+        val rig = Rig(FakeLink(alive = false, port = 6056))
         assertEquals(EsphomeSettings.PORT, rig.admin.status().port)
     }
 
