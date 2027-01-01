@@ -137,9 +137,9 @@ test('now playing reports the actual player, never the requested WebView protoco
     }
 });
 
-test('token creation uses Generate token in markup and after refresh', () => {
+test('token creation uses Generate token in markup, and token.js has no Replace state', () => {
     assert.match(read('index.html'), /id="token-make">Generate token<\/button>/);
-    assert.match(read('token.js'), /view\.exists \? 'Replace token' : 'Generate token'/);
+    assert.ok(!/Replace token/.test(read('token.js')), 'token.js still has a Replace token label');
 });
 
 test('empty state is plain text', () => {
