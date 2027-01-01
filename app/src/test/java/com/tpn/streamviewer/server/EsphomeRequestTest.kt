@@ -40,10 +40,10 @@ class EsphomeRequestTest {
 
     @Test
     fun theStatusAnswerHasFiveFieldsAndNoKey() {
-        val json = EsphomeJson.status(EsphomeAdmin.Status(true, true, "stream-viewer-1a2b", 6053, 2))
+        val json = EsphomeJson.status(EsphomeAdmin.Status(true, true, "stream-viewer-1a2b", 6055, 2))
         assertEquals(setOf("enabled", "running", "name", "port", "clients"), json.keys().asSequence().toSet())
         assertEquals("stream-viewer-1a2b", json.getString("name"))
-        assertEquals(6053, json.getInt("port"))
+        assertEquals(6055, json.getInt("port"))
         assertEquals(2, json.getInt("clients"))
         assertFalse(json.has("key"))
     }

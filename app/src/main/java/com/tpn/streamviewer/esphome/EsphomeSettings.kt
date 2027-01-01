@@ -16,7 +16,8 @@ class EsphomeSettings(private val store: SecretStore) {
         const val KEY_ENABLED = "esphome_enabled"
 
         /** The preferred port of the ESPHome native API. It is tried first, then the next 19 ports. */
-        const val PORT = 6053
+        /** Preferred port. 6053 is left to Glasshouse; DisplayLauncher uses 6054, ADB Auto Enable 6056. */
+        const val PORT = 6055
 
         private const val ON = "true"
         private const val OFF = "false"
