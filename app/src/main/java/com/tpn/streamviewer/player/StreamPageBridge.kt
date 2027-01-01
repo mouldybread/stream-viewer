@@ -46,6 +46,11 @@ class StreamPageBridge(
     fun onStreamState(pageState: String?, token: Int) {
         activity.runOnUiThread {
             if (token != state.gate.webGeneration) return@runOnUiThread
+            // A failed optional feed must not trap the page in its own retry loop.
+            if (pageState == "backoff" && state.gate.latest?.usingAlternate == true) {
+                recover()
+                return@runOnUiThread
+            }
             when (pageState) {
                 "connecting", "backoff" -> if (state.pageRecoveringSince == 0L) {
                     state.pageRecoveringSince = System.currentTimeMillis()

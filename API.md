@@ -106,7 +106,7 @@ curl.exe -X POST -b cookies.txt http://<DEVICE_IP>:9090/api/logout
 
 ### GET /api/cameras
 
-Returns an array of `{id, name, streamName, enabled, protocol, order}`.
+Returns an array of `{id, name, streamName, enabled, protocol, order}` with optional `lowPowerStreamName`. This is the name of another existing go2rtc stream, not a source URL.
 
 Required fields: none
 
@@ -126,7 +126,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera-names
 
 ### POST /api/cameras
 
-Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `mse`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`. 500 when the list could not be written.
+Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `lowPowerStreamName` (same validation as `streamName`; omitted, null or blank clears it), `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `mse`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`. 500 when the list could not be written.
 
 Required fields: none
 
@@ -276,7 +276,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/settings
 
 ### POST /api/settings
 
-Saves one or more settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false; `tourInterval` is a whole number of seconds from 5 to 3600, the time each camera is shown by a tour, which the page and Home Assistant share. A field that is left out keeps its value. 400 when no field is sent or a value is not allowed. Returns `player`, `lowPower` and `tourInterval`. The setting is read when a stream starts, so it applies to the next camera that starts, not to the one on screen. With `media3` the device plays the stream over RTSP from go2rtc (port 8554 must be reachable from the device); if that fails three times in a row for a camera, the app plays that camera with the WebView for 30 minutes and then tries Media3 again. `lowPower` is saved but changes nothing yet.
+Saves one or more settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false; `tourInterval` is a whole number of seconds from 5 to 3600, the time each camera is shown by a tour, which the page and Home Assistant share. A field that is left out keeps its value. 400 when no field is sent or a value is not allowed. Returns `player`, `lowPower` and `tourInterval`. The setting is read when a stream starts, so it applies to the next camera that starts, not to the one on screen. With `media3` the device plays the stream over RTSP from go2rtc (port 8554 must be reachable from the device); if that fails three times in a row for a camera, the app plays that camera with the WebView for 30 minutes and then tries Media3 again. When `lowPower` is enabled, both native and WebView players try `lowPowerStreamName` on the first matching saved camera. If absent or unavailable, playback uses the normal stream. Status, tour and control commands retain the original `streamName`.
 
 Required fields: none
 

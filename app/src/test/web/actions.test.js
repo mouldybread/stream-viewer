@@ -72,6 +72,17 @@ function setup(options = {}) {
 
 const writes = (t) => t.device.requests.filter((r) => r.method === 'POST');
 
+test('camera alternate can be set, retained through edits and cleared without renaming the camera', async () => {
+    const t = setup();
+    assert.equal((await t.actions.setLowPowerStream('a', 'front-sub')).ok, true);
+    await t.actions.setProtocol('a', 'webrtc');
+    assert.equal(t.device.cameras[0].lowPowerStreamName, 'front-sub');
+    assert.equal(t.device.cameras[0].streamName, 'front');
+    assert.equal((await t.actions.setLowPowerStream('a', 'x'.repeat(129))).ok, false);
+    await t.actions.setLowPowerStream('a', '');
+    assert.equal(t.device.cameras[0].lowPowerStreamName, undefined);
+});
+
 // ---- no lost updates ---------------------------------------------------------------
 
 test('enabling and disabling uses the toggle endpoint, not a save of the whole list', async () => {

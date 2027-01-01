@@ -753,6 +753,17 @@
 
     // ---- Events ----
 
+    byId('camera-list').addEventListener('change', async function (event) {
+        var input = event.target;
+        if (!input.classList.contains('low-power-stream')) return;
+        var id = input.getAttribute('data-camera');
+        var result = await actions.setLowPowerStream(id, input.value.trim());
+        if (!result.ok) {
+            var cam = cameras.find(function (c) { return c.id === id; });
+            input.value = cam && cam.lowPowerStreamName || '';
+        }
+    });
+
     // One click handler for every button; the markup carries data-action and data-id.
     document.addEventListener('click', function (event) {
         var target = event.target.closest('[data-action]');

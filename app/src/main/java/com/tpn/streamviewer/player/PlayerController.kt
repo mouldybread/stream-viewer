@@ -11,6 +11,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.data.CameraRepository
+import java.net.URLEncoder
 
 /**
  * Starting, switching and reloading the stream. Moved from MainActivity (playStream and related).
@@ -25,6 +27,7 @@ class PlayerController(
     private val ipTextView: TextView,
     private val state: PlayerState,
     private val native: NativePlayback,
+    private val cameras: CameraRepository,
     private val serverProvider: () -> AndroidWebServer?,
     private val isBurnInBlankActive: () -> Boolean
 ) {
@@ -48,9 +51,11 @@ class PlayerController(
         recoverWithFullReload()
     }
 
-    fun recoverWithFullReload() {
+    fun recoverWithFullReload() = replay(regularOnly = true)
+
+    private fun replay(regularOnly: Boolean = false) {
         val intent = gate.latest ?: return
-        if (gate.allowed) playStream(intent.go2rtcUrl, intent.streamName, intent.protocol, forceFullReload = true)
+        if (gate.allowed) playStream(intent.go2rtcUrl, intent.streamName, intent.protocol, true, regularOnly)
     }
 
     /**
@@ -102,7 +107,7 @@ class PlayerController(
     fun endBlank(): Boolean {
         gate.blank(false)
         onAvailabilityChanged?.invoke()
-        recoverWithFullReload()
+        replay()
         return gate.latest != null
     }
 
@@ -132,7 +137,7 @@ class PlayerController(
         if (gate.allowed) return
         gate.pause(false)
         onAvailabilityChanged?.invoke()
-        recoverWithFullReload()
+        replay()
     }
 
     fun releaseNative() {
@@ -155,11 +160,17 @@ class PlayerController(
         go2rtcUrl: String,
         streamName: String,
         protocol: String = "mse",
-        forceFullReload: Boolean = false
+        forceFullReload: Boolean = false,
+        regularOnly: Boolean = false
     ) {
         PerfLog.input(streamName, "forceFullReload=$forceFullReload")
         val needsReload = forceFullReload || state.pendingPlayRequest
-        gate.request(PlayRequest(go2rtcUrl, streamName, protocol))
+        val intent = PlayRequest(go2rtcUrl, streamName, protocol, native.lowPower())
+        gate.request(when {
+            regularOnly -> intent.normal()
+            intent.lowPower && gate.allowed -> intent.resolve(cameras.loadCameras())
+            else -> intent
+        })
         cancelTimers()
         if (!gate.allowed) return
         val token = gate.generation
@@ -195,6 +206,7 @@ class PlayerController(
         val sameProtocol = protocol == state.currentProtocol
         val token = gate.generation
         val canAttemptInPlaceSwitch = !forceFullReload && !isFirstLoad && sameProtocol && !native.isActive
+        val request = gate.latest ?: return
 
         // STATE UPDATED IMMEDIATELY TO PREVENT RACE CONDITIONS ON ERROR INTERCEPTS
         state.currentGo2rtcUrl = go2rtcUrl
@@ -224,7 +236,7 @@ class PlayerController(
                 state.pendingPlayRequest = false
                 Log.d(tag, "Playing with the native player")
                 native.onFailed = { if (gate.owns(token)) recoverWithFullReload() }
-                native.start(PlayRequest(go2rtcUrl, streamName, protocol, native.lowPower()))
+                native.start(request)
                 return
             }
             // Not native: make sure the WebView is the visible layer again.
@@ -244,7 +256,8 @@ class PlayerController(
                 .removePrefix("https://")
                 .trimEnd('/')
 
-            val streamUrl = "$wsProtocol$serverUrl/api/ws?src=$streamName"
+            val encoded = URLEncoder.encode(request.sourceName, "UTF-8").replace("+", "%20")
+            val streamUrl = "$wsProtocol$serverUrl/api/ws?src=$encoded"
 
             Log.d(tag, "Normalized URL: $normalizedUrl")
             Log.d(tag, "WebSocket URL: $streamUrl")

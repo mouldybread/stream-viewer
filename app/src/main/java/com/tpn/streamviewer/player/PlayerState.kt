@@ -3,6 +3,7 @@ package com.tpn.streamviewer.player
 /** Playback state that MainActivity kept in private fields, shared by the player classes. */
 class PlayerState {
     internal val gate = PlaybackGate()
+    internal var profile = BufferProfile.STANDARD
     var currentGo2rtcUrl: String = ""
     var currentStreamName: String = ""
     var currentProtocol: String = "mse"

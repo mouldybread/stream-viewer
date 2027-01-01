@@ -166,6 +166,22 @@
                 });
             },
 
+            setLowPowerStream: function (id, name) {
+                return run(async function () {
+                    requireId(id);
+                    if (name && SV.validateCameraFields('Camera', name)) throw new Error('Invalid low-power stream name');
+                    await saveWhole(function (list) {
+                        var found = list.find(function (c) { return c.id === id; });
+                        if (!found) throw new Error('Camera no longer exists');
+                        if (name) found.lowPowerStreamName = name;
+                        else delete found.lowPowerStreamName;
+                        return list;
+                    });
+                    env.report('Low-power stream ' + (name ? 'saved' : 'cleared') + ' for the next start', 'success');
+                    return { ok: true };
+                });
+            },
+
             setProtocol: function (id, protocol) {
                 return run(async function () {
                     requireId(id);

@@ -5,7 +5,6 @@ import android.util.Log
 import com.tpn.streamviewer.CameraConfig
 import org.json.JSONArray
 import org.json.JSONException
-import org.json.JSONObject
 import java.io.IOException
 
 /**
@@ -44,16 +43,7 @@ class CameraStore(context: Context) : CameraRepository {
         for (i in 0 until array.length()) {
             try {
                 val obj = array.getJSONObject(i)
-                cameras.add(
-                    CameraConfig(
-                        id = obj.getString("id"),
-                        name = obj.getString("name"),
-                        streamName = obj.getString("streamName"),
-                        enabled = obj.optBoolean("enabled", true),
-                        protocol = obj.optString("protocol", "mse"),
-                        order = obj.optInt("order", i)
-                    )
-                )
+                cameras.add(CameraJson.read(obj, i))
             } catch (e: JSONException) {
                 Log.w(tag, "Skipping damaged camera entry $i", e)
             }
@@ -64,16 +54,7 @@ class CameraStore(context: Context) : CameraRepository {
     private fun write(cameras: List<CameraConfig>) {
         val array = JSONArray()
         cameras.forEach { cam ->
-            array.put(
-                JSONObject().apply {
-                    put("id", cam.id)
-                    put("name", cam.name)
-                    put("streamName", cam.streamName)
-                    put("enabled", cam.enabled)
-                    put("protocol", cam.protocol)
-                    put("order", cam.order)
-                }
-            )
+            array.put(CameraJson.write(cam))
         }
         val saved = prefs.edit().putString(KEY, array.toString()).commit()
         if (!saved) throw IOException("Could not save the camera list")

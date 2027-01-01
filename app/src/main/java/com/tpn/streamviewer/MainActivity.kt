@@ -35,6 +35,7 @@ import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.launch.DebugExtras
 import com.tpn.streamviewer.launch.LaunchIntentHandler
 import com.tpn.streamviewer.player.NativePlayback
+import com.tpn.streamviewer.player.BufferProfile
 import com.tpn.streamviewer.player.PlaceholderScreen
 import com.tpn.streamviewer.player.PlaybackStopper
 import com.tpn.streamviewer.player.PlayerController
@@ -114,6 +115,7 @@ class MainActivity : AppCompatActivity() {
                 ipTextView,
                 playerState,
                 nativePlayback,
+                cameraStore,
                 { ServerHolder.server },
                 { burnIn.burnInBlankActive }
             )
@@ -210,8 +212,8 @@ class MainActivity : AppCompatActivity() {
             // A launch intent is handled once. After a rotation or other recreation Android delivers
             // the same intent again, so it is skipped then; a new intent arrives in onNewIntent.
             if (savedInstanceState == null) {
-                launchIntentHandler.handleIntent(intent)
                 applyDebugExtras(intent)
+                launchIntentHandler.handleIntent(intent)
             }
 
             val delay = if (isFirstRun) 2000L else 1000L
@@ -257,6 +259,11 @@ class MainActivity : AppCompatActivity() {
 
     /** Test-only launch extras. A release build ignores them (see DebugExtras). */
     private fun applyDebugExtras(intent: Intent?) {
+        if (BuildConfig.DEBUG) {
+            intent?.getStringExtra("debug_buffer_profile")?.let {
+                playerState.profile = BufferProfile.parse(it, BuildConfig.DEBUG)
+            }
+        }
         DebugExtras.burnInTimings(intent)?.let {
             burnIn.overrideTimingsForDebug(it.intervalSeconds, it.durationSeconds)
         }
@@ -290,8 +297,8 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        launchIntentHandler.handleIntent(intent)
         applyDebugExtras(intent)
+        launchIntentHandler.handleIntent(intent)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

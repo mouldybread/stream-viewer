@@ -182,6 +182,7 @@ test('the camera key ignores the order of the array and notices every shown chan
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { enabled: false })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { name: 'B2' })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { protocol: 'webrtc' })]));
+    assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { lowPowerStreamName: 'sub' })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a]));
     assert.equal(SV.cameraKey(null), SV.cameraKey([]));
 });

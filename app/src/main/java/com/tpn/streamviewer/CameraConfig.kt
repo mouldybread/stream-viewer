@@ -6,5 +6,6 @@ data class CameraConfig(
     val streamName: String,
     var enabled: Boolean,
     var protocol: String,
-    var order: Int
+    var order: Int,
+    val lowPowerStreamName: String? = null
 )

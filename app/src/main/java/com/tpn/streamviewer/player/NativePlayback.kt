@@ -29,7 +29,7 @@ class NativePlayback(
     private val tag = "StreamViewer"
 
     val selector = PlayerSelector(maxFailures = 1)
-    private val media3 = Media3Player(context, surface)
+    private val media3 = Media3Player(context, surface, profile = { state.profile })
 
     @Volatile private var active = false
     private var lastRequest: PlayRequest? = null
@@ -120,6 +120,10 @@ class NativePlayback(
                 PerfLog.event("overlayShown", "reason=backoff")
             }
             PlayerPhase.FAILED -> {
+                if (lastRequest?.usingAlternate == true) {
+                    onFailed?.invoke()
+                    return
+                }
                 selector.reportFailure(key, kind)
                 Log.w(tag, "Media3 gave up on $key, using the WebView")
                 serverProvider()?.addLog("Media3 failed for $key, using the WebView for a while")

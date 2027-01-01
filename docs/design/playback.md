@@ -13,6 +13,14 @@ The saved `player` is set with `POST /api/settings` (or the settings screen when
 
 ## Choosing a player
 
+Low-power mode is off by default. Edit the optional stream name below a camera in the web UI. Saving the camera array accepts `lowPowerStreamName` under the same length and control-character limits as `streamName`; blank, omitted or null clears it. This refers to an existing go2rtc stream. The player resolves the first saved match by logical stream name, so duplicate names share its choice. A failed alternate falls back to the normal source on the same player before any player penalty. Both paths use the logical name for controls and status.
+
+For buffer comparisons with a debug APK, launch the same disposable emulator activity with
+`--es debug_buffer_profile standard`, `short` or `long` before the next start. These select
+min/max/start/rebuffer durations of 500/1500/250/500, 250/750/100/250 and 1000/3000/500/1000 ms.
+Repeat the same synthetic camera sequence per profile, recording first motion, maximum gaps,
+drops and reconnects. Release builds ignore this extra and always use standard.
+
 `NativePlayback.wants(streamName)` asks `PlayerSelector`:
 
 1. The preferred player is the saved `player`. (A per-camera override is planned.)
@@ -79,7 +87,6 @@ The logcat tag `SV-PERF` has one line per playback event, for measurements on a 
 
 - A per-camera `player` setting.
 - An RTSP port setting. The port is 8554, go2rtc's default.
-- Sub-stream selection and the effect of `lowPower`.
 - Telling the stream page to retry instead of reloading it when the watchdog steps in, and a fallback from MSE back to WebRTC.
 - Going back to the released Media3 RTSP artifact. It waits for a Media3 release with the sequence wrap-around fix (androidx/media#3621) and the in-buffer seek fix; `third_party/media3-exoplayer-rtsp/README.md` has the check and the steps.
 - Tuning of the Media3 buffers. The values in `Media3Player` (0.5 s minimum, 1.5 s maximum) come from reasoning, not measurement.

@@ -31,10 +31,11 @@ import com.tpn.streamviewer.supervisor.Backoff
  * snapshot that is refreshed on the main thread.
  */
 @OptIn(UnstableApi::class)
-class Media3Player(
+internal class Media3Player(
     private val context: Context,
     private val surface: SurfaceView,
-    private val rtspPort: () -> Int = { RtspUrl.DEFAULT_PORT }
+    private val rtspPort: () -> Int = { RtspUrl.DEFAULT_PORT },
+    private val profile: () -> BufferProfile = { BufferProfile.STANDARD }
 ) : StreamPlayer {
     override val kind: PlayerKind = PlayerKind.MEDIA3
     override var listener: StreamPlayerListener? = null
@@ -71,6 +72,7 @@ class Media3Player(
 
     private val tick = object : Runnable {
         override fun run() {
+            val attempt = output
             refreshMetrics()
             val since = bufferingSince
             if (since != 0L && SystemClock.elapsedRealtime() - since > STALL_MS && exo != null) {
@@ -78,7 +80,7 @@ class Media3Player(
             } else if (FrameWatchdog.isFrozen(phase, output.lastFrameMs, SystemClock.elapsedRealtime()) && exo != null) {
                 handleFailure("frozen")
             }
-            if (request != null && phase != PlayerPhase.FAILED) main.postDelayed(this, TICK_MS)
+            if (output === attempt && request != null && phase != PlayerPhase.FAILED) main.postDelayed(this, TICK_MS)
         }
     }
 
@@ -162,7 +164,7 @@ class Media3Player(
 
     private fun open() {
         val current = request ?: return
-        val url = RtspUrl.build(current.go2rtcUrl, current.streamName, rtspPort())
+        val url = RtspUrl.build(current.go2rtcUrl, current.sourceName, rtspPort())
         if (url == null) {
             Log.e(tag, "No RTSP address for ${current.streamName}")
             setPhase(PlayerPhase.FAILED)
@@ -178,11 +180,12 @@ class Media3Player(
         decoder = null
         droppedFrames = 0
         rebufferSince = 0L
-        PerfLog.event("prepare", "stream=${current.streamName}")
+        val buffers = profile()
+        PerfLog.event("prepare", "stream=${current.streamName} profile=$buffers")
 
         // Small buffers keep the picture close to live; the values are tuned from measurements.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, PLAYBACK_BUFFER_MS, REBUFFER_MS)
+            .setBufferDurationsMs(buffers.minMs, buffers.maxMs, buffers.startMs, buffers.rebufferMs)
             .build()
         val player = ExoPlayer.Builder(context).setLoadControl(loadControl).build()
         player.setVideoSurfaceView(surface)
@@ -287,9 +290,9 @@ class Media3Player(
         }
         failures++
         reconnects++
-        if (failures >= MAX_START_FAILURES) {
-            setPhase(PlayerPhase.FAILED)
+        if (request?.usingAlternate == true || failures >= MAX_START_FAILURES) {
             refreshMetrics()
+            setPhase(PlayerPhase.FAILED)
             return
         }
         setPhase(PlayerPhase.BACKOFF)
@@ -339,10 +342,6 @@ class Media3Player(
 
     companion object {
         const val MAX_START_FAILURES = 3
-        private const val MIN_BUFFER_MS = 500
-        private const val MAX_BUFFER_MS = 1500
-        private const val PLAYBACK_BUFFER_MS = 250
-        private const val REBUFFER_MS = 500
         private const val RTSP_TIMEOUT_MS = 5_000L
         private const val CATCH_UP_MIN_MS = 100L
         private const val STALL_MS = 15_000L

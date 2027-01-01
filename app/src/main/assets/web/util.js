@@ -73,7 +73,7 @@
     // recognised and the page is not redrawn.
     function cameraKey(list) {
         return JSON.stringify(sortCameras(Array.isArray(list) ? list : []).map(function (c) {
-            return [c.id, c.name, c.streamName, !!c.enabled, c.protocol, c.order];
+            return [c.id, c.name, c.streamName, !!c.enabled, c.protocol, c.order, c.lowPowerStreamName];
         }));
     }
 
@@ -192,6 +192,15 @@
         main.appendChild(actionButton(doc, 'drag-handle', '\u22EE\u22EE', 'drag', id, HANDLE_DESCRIPTION));
         var info = make(doc, 'div', 'camera-info');
         info.appendChild(make(doc, 'h3', '', cam.name));
+        var sub = make(doc, 'input', 'low-power-stream');
+        sub.setAttribute('type', 'text');
+        sub.setAttribute('maxlength', '128');
+        sub.setAttribute('autocomplete', 'off');
+        sub.setAttribute('placeholder', 'Low-power stream (optional)');
+        sub.setAttribute('aria-label', 'Low-power stream for ' + cam.name);
+        sub.setAttribute('data-camera', id);
+        sub.value = cam.lowPowerStreamName || '';
+        info.appendChild(sub);
         main.appendChild(info);
         item.appendChild(main);
 

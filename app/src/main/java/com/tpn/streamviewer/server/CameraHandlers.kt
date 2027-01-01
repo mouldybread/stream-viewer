@@ -2,12 +2,12 @@ package com.tpn.streamviewer.server
 
 import com.tpn.streamviewer.CameraConfig
 import com.tpn.streamviewer.data.CameraRepository
+import com.tpn.streamviewer.data.CameraJson
 import com.tpn.streamviewer.security.CameraInput
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.newFixedLengthResponse
 import org.json.JSONArray
-import org.json.JSONObject
 import java.util.UUID
 
 /** Camera list routes. */
@@ -22,14 +22,7 @@ internal class CameraHandlers(
     fun handleGetCameras(): Response = guarded(log, tag, "Camera list") {
         val jsonArray = JSONArray()
         cameras.loadCameras().forEach { cam ->
-            jsonArray.put(JSONObject().apply {
-                put("id", cam.id)
-                put("name", cam.name)
-                put("streamName", cam.streamName)
-                put("enabled", cam.enabled)
-                put("protocol", cam.protocol)
-                put("order", cam.order)
-            })
+            jsonArray.put(CameraJson.write(cam))
         }
         newFixedLengthResponse(Response.Status.OK, "application/json", jsonArray.toString())
     }
@@ -68,32 +61,35 @@ internal class CameraHandlers(
         )
     }
 
-    private fun parseCamera(array: JSONArray, index: Int): CameraConfig {
-        val obj = array.optJSONObject(index) ?: throw BadRequest("Camera $index is not an object")
-        try {
-            val id = JsonBody.optString(obj, "id", UUID.randomUUID().toString())
-            val name = JsonBody.requireString(obj, "name")
-            val streamName = JsonBody.requireString(obj, "streamName")
-            val protocol = JsonBody.optString(obj, "protocol", "mse")
-
-            val problem = CameraInput.validate(id, name, streamName)
-            if (problem != null) throw BadRequest(problem)
-            if (!CameraInput.isValidProtocol(protocol)) throw BadRequest("Invalid protocol")
-
-            return CameraConfig(
-                id = id,
-                name = name,
-                streamName = streamName,
-                enabled = JsonBody.optBoolean(obj, "enabled", true),
-                protocol = protocol,
-                order = JsonBody.optInt(obj, "order", index, -1_000_000, 1_000_000)
-            )
-        } catch (e: BadRequest) {
-            throw BadRequest("Camera $index: ${e.message}")
-        }
-    }
-
     companion object {
         private const val MAX_CAMERAS = 200
+
+        internal fun parseCamera(array: JSONArray, index: Int): CameraConfig {
+            val obj = array.optJSONObject(index) ?: throw BadRequest("Camera $index is not an object")
+            try {
+                val id = JsonBody.optString(obj, "id", UUID.randomUUID().toString())
+                val name = JsonBody.requireString(obj, "name")
+                val streamName = JsonBody.requireString(obj, "streamName")
+                val protocol = JsonBody.optString(obj, "protocol", "mse")
+                val sub = JsonBody.optString(obj, "lowPowerStreamName", "").ifBlank { null }
+                if (sub != null && !CameraInput.isValidStreamName(sub)) throw BadRequest("Invalid low-power stream name")
+
+                val problem = CameraInput.validate(id, name, streamName)
+                if (problem != null) throw BadRequest(problem)
+                if (!CameraInput.isValidProtocol(protocol)) throw BadRequest("Invalid protocol")
+
+                return CameraConfig(
+                    id = id,
+                    name = name,
+                    streamName = streamName,
+                    enabled = JsonBody.optBoolean(obj, "enabled", true),
+                    protocol = protocol,
+                    order = JsonBody.optInt(obj, "order", index, -1_000_000, 1_000_000),
+                    lowPowerStreamName = sub
+                )
+            } catch (e: BadRequest) {
+                throw BadRequest("Camera $index: ${e.message}")
+            }
+        }
     }
 }
