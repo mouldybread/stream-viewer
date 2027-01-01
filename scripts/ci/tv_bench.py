@@ -76,7 +76,7 @@ def until(seconds, predicate, reason, interval=0.5):
         if value:
             return value
         time.sleep(interval)
-    raise Failure(reason)
+    raise Failure(reason() if callable(reason) else reason)
 
 
 class Publisher:
@@ -258,12 +258,28 @@ def metrics(p):
     return fields
 
 
-def moving(status, player, stream, old=None, alternate=False):
+def fresh_session(status, old):
+    token = status.get("benchSession")
+    return type(token) is int and token > (old or 0)
+
+
+def startup_reason(s, stream, default):
+    if (s and s["streamName"] == stream and s["playing"] and not s.get("benchSession")
+            and s["playback"]["player"] == "webview"):
+        return "unexpected-webview"
+    return default
+
+
+def moving(status, player, stream, old=None, alternate=False, *, starting=True):
     """Ignore acknowledgements for an earlier start; never count a fallback as success."""
     p = status["playback"]
     check(status["player"] == player, "preference-changed")
     check(status.get("benchForeground"), "background")
-    if status["streamName"] != stream or (old is not None and status.get("benchSession") == old):
+    if status["streamName"] != stream:
+        return False
+    # The controller acknowledges the name before it owns a decoder. In that window
+    # the default WebView metrics are not proof of a fallback (or of a successful start).
+    if starting and not fresh_session(status, old):
         return False
     if status["playing"] and p["player"] == "webview":
         raise Failure("unexpected-webview")
@@ -280,7 +296,7 @@ def moving(status, player, stream, old=None, alternate=False):
 class RecoveryProgress:
     """Compare frames only within one new decoder attempt, never across resets."""
     def __init__(self, before, player):
-        check(moving(before, player, "cam1"), "missing-before-motion")
+        check(moving(before, player, "cam1", starting=False), "missing-before-motion")
         self.session = before["benchSession"]
         self.player = player
         self.floor = before["playback"].get("benchAttempt")
@@ -368,20 +384,25 @@ class Suite:
             for i in range(1, 10):
                 self.play(self.names[i % 2])
                 time.sleep(0.12)
-            old = self.status().get("benchSession")
+            old = self.status().get("benchSession") or old
             started = clock()
             self.play(name)
         elif action == "cold":
             self.device.shell("am", "force-stop", PACKAGE)
             started = clock()
             self.device.launch()
-            old = None
             self.select(player)
+            old = self.status().get("benchSession")
             self.play(name)
         else:
             self.play(name)
         low = action == "alternate"
-        initial = until(40, lambda: moving(self.status(), player, name, old, low), "no-motion")
+        pending = None
+        def started_motion():
+            nonlocal pending
+            pending = self.status()
+            return moving(pending, player, name, old, low)
+        initial = until(40, started_motion, lambda: startup_reason(pending, name, "no-motion"))
         observed = round((clock() - started) * 1000)
         token = initial["benchSession"]
         attempt = initial["playback"].get("benchAttempt")
@@ -391,7 +412,8 @@ class Suite:
         while clock() - begin < duration + 20:
             time.sleep(1)
             s = self.status()
-            check(moving(s, player, name, alternate=low) and s["benchSession"] == token, "session-replaced")
+            check(moving(s, player, name, alternate=low, starting=False)
+                  and s["benchSession"] == token, "session-replaced")
             p = s["playback"]
             check(p.get("benchAttempt") == attempt, "attempt-replaced")
             count = p["totalFrames"]
@@ -421,13 +443,25 @@ class Suite:
 
     def offline(self, player):
         missing = "missing-" + secrets.token_hex(8)
+        old = self.status().get("benchSession")
+        saw_native = False
         self.play(missing)
         def failed():
+            nonlocal saw_native
             s = self.status()
             check(s["player"] == player, "preference-changed")
+            check(s.get("benchForeground"), "background")
+            if s["streamName"] != missing or not s["playing"]:
+                return False
             p = s["playback"]
-            return (s["streamName"] == missing and s["playing"] and
-                    p["player"] == ("media3" if player == "live" else "webview"))
+            if fresh_session(s, old):
+                if player == "live" and p["player"] == "media3":
+                    return True
+                if p["player"] == player:
+                    saw_native = True
+            # Media3 retries the absent source before handing off to a tokenless WebView.
+            # Never accept the indistinguishable early acknowledgement as that handoff.
+            return player == "media3" and saw_native and not s.get("benchSession") and p["player"] == "webview"
         until(90, failed, "missing-fallback")
         self.emit("fallback", player=player, round=self.round)
         self.device.stop()
@@ -510,16 +544,22 @@ class Suite:
         check(not self.errors, "incomplete-sweep")
 
     def tour(self, player, seconds):
+        token = self.status().get("benchSession")
         self.device.stop()
         self.device.api("tour/start", {"duration": 20})
+        pending = None
         def initial():
-            s = self.status()
-            return s["tourActive"] and s["streamName"] == self.names[0] and s.get("benchSession")
-        until(12, initial, "tour-start-timeout")
+            nonlocal pending
+            pending = self.status()
+            if not pending["tourActive"] or pending["streamName"] != self.names[0]:
+                return False
+            moving(pending, player, self.names[0], old=token)  # Validate ownership as soon as it is visible.
+            return fresh_session(pending, token)
+        until(12, initial, lambda: startup_reason(pending, self.names[0], "tour-start-timeout"))
         begin = switched = progress = heartbeat = clock()
         cpu = self.device.cpu()
-        index, token, attempt, last, visits = -1, None, None, 0, 0
-        while clock() - begin < seconds or visits < 2:
+        index, attempt, last, visits = -1, None, 0, 0
+        while clock() - begin < seconds or visits < 2 or not last:
             time.sleep(1)
             s = self.status()
             now = clock()
@@ -530,8 +570,8 @@ class Suite:
                 check(s["streamName"] == self.names[index], "tour-order")
                 switched = progress = now
                 last = 0
-            if not moving(s, player, self.names[index]):
-                check(now - switched < 12 and not last, "tour-no-motion")
+            if not moving(s, player, self.names[index], old=token, starting=not last):
+                check(now - switched < 12 and not last, startup_reason(s, self.names[index], "tour-no-motion"))
                 continue
             if not last:
                 check(s["benchSession"] != token, "unchanged-session")
