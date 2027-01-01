@@ -85,6 +85,10 @@ camera are required. A recovery on a different player is reported, but fails the
 gate. If interrupted or restoration fails, the reviewer should check the publisher before
 continuing. This tests publisher loss, not loss of the ADB transport or Wi-Fi.
 
+After established motion, Live should now report a positive reconnect count on recovery
+without switching to Media3. Its bounded delays are 1, 2 and 4 seconds. Use the separate
+`fallback` mode to check an initially absent stream still changes players immediately.
+
 ## Evidence
 
 Each JSONL line is flushed and synced. The file is created exclusively with mode 0600. Only

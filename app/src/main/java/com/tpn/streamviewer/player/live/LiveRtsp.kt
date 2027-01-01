@@ -3,6 +3,7 @@ package com.tpn.streamviewer.player.live
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.DataInputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
@@ -140,7 +141,12 @@ internal class LiveRtsp(private val url: String) : Closeable {
     }
 
     private fun response(first: Int = input.readUnsignedByte()): Reply {
-        require(line(first).split(' ').take(2) == listOf("RTSP/1.0", "200"))
+        val status = line(first).split(' ', limit = 3)
+        require(status.size >= 2 && status[0] == "RTSP/1.0")
+        // An offline publisher often returns 404 while its server is still reachable. The
+        // caller retries only previously moving streams; invalid SDP and 401s are terminal.
+        if (status[1] in TEMPORARY) throw IOException("RTSP temporarily unavailable")
+        require(status[1] == "200")
         val headers = mutableMapOf<String, String>()
         var count = 0
         while (true) {
@@ -171,5 +177,9 @@ internal class LiveRtsp(private val url: String) : Closeable {
     override fun close() {
         closed = true
         runCatching { socket.close() }
+    }
+
+    private companion object {
+        val TEMPORARY = setOf("404", "408", "454", "500", "502", "503", "504")
     }
 }

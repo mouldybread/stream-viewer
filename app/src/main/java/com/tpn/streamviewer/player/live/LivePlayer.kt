@@ -20,6 +20,7 @@ import com.tpn.streamviewer.player.PlayerPhase
 import com.tpn.streamviewer.player.RtspUrl
 import com.tpn.streamviewer.player.StreamPlayer
 import com.tpn.streamviewer.player.StreamPlayerListener
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +34,10 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
     override val kind = PlayerKind.LIVE
     override var listener: StreamPlayerListener? = null
     private val main = Handler(Looper.getMainLooper())
+    private val recovery = LiveRecovery(
+        post = { task, delay -> main.postDelayed(task, delay) },
+        remove = { main.removeCallbacks(it) }
+    )
     private var current: Attempt? = null
     @Volatile private var snapshot = PlaybackMetrics(player = kind)
 
@@ -45,10 +50,14 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
             listener?.onPhase(kind, PlayerPhase.FAILED)
             return
         }
+        view.holder.addCallback(this)
+        open(url)
+    }
+
+    private fun open(url: String) {
         val attempt = Attempt(url)
         current = attempt
         listener?.onPhase(kind, PlayerPhase.CONNECTING)
-        view.holder.addCallback(this)
         main.postDelayed(attempt.tick, TICK_MS)
         if (view.holder.surface.isValid) attempt.connect()
     }
@@ -67,16 +76,18 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
     }
 
     override fun stop() {
-        val old = current ?: return
+        // There is deliberately no current attempt while a retry is pending.
+        val old = current
         current = null
+        recovery.cancel()
         view.holder.removeCallback(this)
-        old.dispose()
-        snapshot = PlaybackMetrics(player = kind)
+        old?.dispose()
+        snapshot = recovery.waiting()
     }
 
     override fun release() = stop()
 
-    private inner class Attempt(url: String) {
+    private inner class Attempt(private val url: String) {
         private val started = SystemClock.elapsedRealtime()
         private val session = LiveRtsp(url)
         private val queue = LiveQueue()
@@ -97,9 +108,9 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
                 val now = SystemClock.elapsedRealtime()
                 refresh(now)
                 if (output.lastFrameMs == 0L && now - started > START_LIMIT_MS) {
-                    fail("startup")
+                    fail("startup", temporary = true)
                 } else if (FrameWatchdog.isFrozen(PlayerPhase.PLAYING, output.lastFrameMs, now)) {
-                    fail("frozen")
+                    fail("frozen", temporary = true)
                 } else main.postDelayed(this, TICK_MS)
             }
         }
@@ -132,7 +143,8 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
                         }
                     })
                 } catch (e: Exception) {
-                    if (!session.closed) main.post { fail("rtsp") }
+                    val temporary = e is IOException
+                    if (!session.closed) main.post { fail("rtsp", temporary) }
                 } finally {
                     session.close()
                 }
@@ -216,13 +228,20 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
                 width = width.takeIf { it > 0 }, height = height.takeIf { it > 0 },
                 droppedFrames = depth.dropped + (assembler?.dropped ?: 0L),
                 decoder = decoder?.name, queueBytes = depth.bytes, queueDepth = depth.depth,
-                queueAgeMs = depth.ageMs, queueOverflows = depth.overflows
+                queueAgeMs = depth.ageMs, queueOverflows = depth.overflows, reconnects = recovery.reconnects
             ))
         }
 
-        fun fail(reason: String) {
+        fun fail(reason: String, temporary: Boolean = false) {
             if (current !== this) return
             PerfLog.event("failure", "player=live reason=$reason")
+            if (!disposed && recovery.schedule(temporary, output) { open(url) }) {
+                current = null
+                snapshot = recovery.waiting()
+                dispose()
+                listener?.onPhase(kind, PlayerPhase.BACKOFF)
+                return
+            }
             stop()
             listener?.onPhase(kind, PlayerPhase.FAILED)
         }

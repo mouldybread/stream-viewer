@@ -8,6 +8,8 @@ internal class OutputStats(private val startedMs: Long) {
     private var rate: Double? = null
     private var first: Long? = null
     private var motion: Long? = null
+    val hasMotion: Boolean
+        @Synchronized get() = motion != null
     private var firstPts = 0L
     private var maxGap: Long? = null
     val window = MotionWindow()

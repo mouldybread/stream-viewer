@@ -7,7 +7,7 @@ How a camera gets onto the screen, which players exist, and how the app chooses 
 | Player | What it does | When it is used |
 |---|---|---|
 | WebView | Loads the stream page. The page plays WebRTC or MSE from go2rtc's WebSocket in a `<video>` element. | Explicit or final fallback. |
-| Live | RTSP/TCP video only, with asynchronous Android MediaCodec output to the same surface. | Explicit `live` only. Failure falls back to Media3 for this camera for 30 minutes. |
+| Live | RTSP/TCP video only, with asynchronous Android MediaCodec output to the same surface. | Explicit `live` only. Terminal failure or exhausted retries fall back to Media3 for this camera for 30 minutes. |
 | Media3 | ExoPlayer reads go2rtc's RTSP output (`rtsp://<go2rtc host>:8554/<stream>`) over TCP and draws on a `SurfaceView`. Audio is off. | When the saved `player` is `media3`. |
 
 The saved `player` is set with `POST /api/settings` (or the settings screen when it exists). It is read at the start of every play request, so a change applies to the next camera that starts, not to the one on screen.
@@ -36,8 +36,19 @@ Live is not an ExoPlayer load-control mode. One socket worker negotiates DESCRIB
 video track and PLAY, skips RTCP, and sends session OPTIONS keepalives. It requires a 90 kHz
 AVC/HEVC track with SDP parameter sets and plain interleaved TCP. Audio, authentication,
 redirects, UDP, DON fields and interleaved AVC packetization are not supported. Unsupported
-input, negotiation or codec errors, startup timeout (12 s) and freezes (5 s) trigger fallback.
+input, rejected authentication, malformed SDP and codec errors trigger immediate fallback.
 The existing Media3 container SPS parsers provide dimensions, not scheduling or decoding.
+
+Before the first advancing output timestamp, a missing source, socket failure, startup timeout
+(12 s) or frozen picture (5 s) falls back immediately. After motion, transient transport loss,
+timeouts, freezes and temporary RTSP responses (404, 408, 454, 500, 502, 503, 504) get up to
+three Live reconnects after 1, 2 and 4 seconds. The old decoder, socket and input queue are
+released before another start. The status overlay covers the frozen picture; old output
+metrics are cleared. The first new picture is shown immediately, but only at least three
+distinct timestamps spanning five seconds without a freeze replenish the retry budget.
+`reconnects` counts all queued retries for the play request, including after a successful
+recovery. A stop, new camera, pause or blank cancels queued retries and invalidates stale
+callbacks. Exhaustion uses the usual alternate-source and player fallback rules.
 
 RTP sequence numbers wrap at 65536. A marker commits one Annex B access unit assembled from
 single NALs, STAP-A/AP or FU-A/FU packets. Gaps, truncated fragments and missing markers cost

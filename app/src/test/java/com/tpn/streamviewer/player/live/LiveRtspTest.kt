@@ -126,4 +126,32 @@ class LiveRtspTest {
             session.receive({ fail("unexpected track") }, { fail("unexpected packet") })
         }
     }
+
+    @Test(timeout = 5000)
+    fun temporaryAbsenceIsDistinctFromRejectedCredentialsOrUnsupportedSdp() {
+        fun responseFailure(code: Int, body: String = ""): Throwable? {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                val worker = FutureTask {
+                    LiveRtsp("rtsp://127.0.0.1:" + server.localPort + "/test").use { session ->
+                        runCatching { session.receive({}, {}) }.exceptionOrNull()
+                    }
+                }
+                Thread(worker).apply { isDaemon = true }.start()
+                server.accept().use { peer ->
+                    peer.soTimeout = 1000
+                    val input = peer.getInputStream().bufferedReader()
+                    while (input.readLine().isNotEmpty()) { /* consume DESCRIBE */ }
+                    // On error the client closes immediately after the status line. Do not race
+                    // that close by making a separate socket write for every byte of the headers.
+                    val reply = "RTSP/1.0 $code Status\r\nCSeq: 1\r\nContent-Length: ${body.length}\r\n\r\n$body"
+                    peer.getOutputStream().write(reply.toByteArray(Charsets.US_ASCII))
+                    return worker.get(1, TimeUnit.SECONDS)
+                }
+            }
+        }
+        assertTrue(responseFailure(404) is java.io.IOException)
+        assertTrue(responseFailure(503) is java.io.IOException)
+        assertTrue(responseFailure(401) is IllegalArgumentException)
+        assertTrue(responseFailure(200, sdp.replace("H264", "JPEG")) is IllegalStateException)
+    }
 }
