@@ -373,7 +373,7 @@
                 });
             },
 
-            // settings: {player?: 'webview'|'media3', lowPower?: boolean}
+            // settings: {player?: 'webview'|'media3'|'live', lowPower?: boolean}
             saveSettings: function (settings) {
                 return run(async function () {
                     var response = await postJson('/api/settings', settings);

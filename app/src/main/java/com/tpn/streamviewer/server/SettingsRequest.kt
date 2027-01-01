@@ -19,7 +19,7 @@ internal object SettingsRequest {
 
         val player = if (hasPlayer) {
             val text = JsonBody.requireString(json, "player")
-            PlayerKind.parse(text) ?: throw BadRequest("Field 'player' must be webview or media3")
+            PlayerKind.parse(text) ?: throw BadRequest("Field 'player' must be webview, media3 or live")
         } else {
             null
         }

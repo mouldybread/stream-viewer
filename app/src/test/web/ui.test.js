@@ -198,6 +198,12 @@ test('moving a camera renumbers the order and leaves the input alone', () => {
 });
 
 test('playback numbers are shown as a dash when the player does not know them', () => {
+    const live = SV.formatPlayback({ player: 'live', firstMotionMs: 710, totalFrames: 3, droppedFrames: 7 });
+    assert.equal(live.find((r) => r.label === 'First motion').value, '710 ms');
+    assert.equal(live.find((r) => r.label === 'Output frames').value, '3');
+    assert.equal(live.find((r) => r.label === 'Skipped units').value, '7');
+    const native = SV.formatPlayback({ player: 'media3', totalFrames: 10, droppedFrames: 2 });
+    assert.equal(native.find((r) => r.label === 'Dropped frames').value, '2');
     const rows = SV.formatPlayback({ player: 'webview', transport: 'mse', codec: null, width: 1920, height: 1080,
         fps: 14.96, droppedFrames: 3, totalFrames: 900, liveEdgeLagMs: null, reconnects: 2 });
     const byLabel = Object.fromEntries(rows.map((r) => [r.label, r.value]));

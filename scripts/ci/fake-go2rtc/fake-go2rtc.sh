@@ -120,6 +120,7 @@ rtmp: no
 hls: no
 webrtc: no
 srt: no
+moq: no
 pathDefaults:
   runOnRead: sh $HERE/hook.sh open
   runOnUnread: sh $HERE/hook.sh close
@@ -127,7 +128,9 @@ paths:
   cam1:
   cam2:
 EOF
-    nohup "$MEDIAMTX" "$DIR/mediamtx.yml" > "$DIR/mediamtx.log" 2>&1 &
+    local server
+    server=$(realpath "$(command -v "$MEDIAMTX")") || return 1
+    (cd "$DIR" && exec nohup "$server" mediamtx.yml) > "$DIR/mediamtx.log" 2>&1 &
     echo $! > "$DIR/mediamtx.pid"
     nohup python3 "$HERE/api.py" "$API_PORT" "$DIR/api-requests.log" "${CAMERAS[@]}" > "$DIR/api.log" 2>&1 &
     echo $! > "$DIR/api.pid"

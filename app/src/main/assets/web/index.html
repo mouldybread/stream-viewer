@@ -64,6 +64,7 @@
                 <label class="tile-label" for="player-select">Player</label>
                 <select id="player-select">
                     <option value="media3">Media3 (default)</option>
+                    <option value="live">Live RTSP (experimental)</option>
                     <option value="webview">WebView</option>
                 </select>
             </div>
@@ -88,7 +89,7 @@
         </div>
         <div class="hint" id="player-note"></div>
         <dl class="metrics hidden" id="metrics"></dl>
-        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
+        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>Changes apply on the next start. Native players use go2rtc RTSP port 8554. Live tries Media3 if video fails. Low-power mode uses each camera's optional stream name.</div>
     </div>
 
     <div class="section" id="esphome-section">

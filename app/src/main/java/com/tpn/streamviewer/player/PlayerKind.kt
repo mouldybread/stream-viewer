@@ -3,7 +3,8 @@ package com.tpn.streamviewer.player
 /** The players the app can use. [id] is the value used in settings and in the API. */
 enum class PlayerKind(val id: String) {
     WEBVIEW("webview"),
-    MEDIA3("media3");
+    MEDIA3("media3"),
+    LIVE("live");
 
     companion object {
         val DEFAULT: PlayerKind = MEDIA3

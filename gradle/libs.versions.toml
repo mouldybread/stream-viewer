@@ -16,12 +16,14 @@ orgJson = "20261213"
 # RTSP code with two fixes and must match this version. See that module's README before changing.
 media3 = "1.11.1"
 androidxAnnotation = "1.11.0"
+startup = "1.1.1"
 errorproneAnnotations = "2.54.0"
 checkerQual = "4.5.0"
 kotlinAnnotationsJvm = "1.9.25"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-startup = { group = "androidx.startup", name = "startup-runtime", version.ref = "startup" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espressoCore" }

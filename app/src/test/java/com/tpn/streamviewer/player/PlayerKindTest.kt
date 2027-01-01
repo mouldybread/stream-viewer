@@ -8,7 +8,8 @@ import org.junit.Test
 
 class PlayerKindTest {
     @Test
-    fun parsesBothPlayersInAnyCase() {
+    fun parsesPlayersInAnyCase() {
+        assertEquals(PlayerKind.LIVE, PlayerKind.parse(" Live "))
         assertEquals(PlayerKind.WEBVIEW, PlayerKind.parse("webview"))
         assertEquals(PlayerKind.MEDIA3, PlayerKind.parse("Media3"))
         assertEquals(PlayerKind.MEDIA3, PlayerKind.parse("  MEDIA3 "))

@@ -127,6 +127,8 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    // The manifest directly references InitializationProvider; make it visible to lint too.
+    implementation(libs.androidx.startup)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.activity)

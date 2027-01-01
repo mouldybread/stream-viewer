@@ -6,7 +6,8 @@ How a camera gets onto the screen, which players exist, and how the app chooses 
 
 | Player | What it does | When it is used |
 |---|---|---|
-| WebView | Loads the stream page. The page plays WebRTC or MSE from go2rtc's WebSocket in a `<video>` element. | Default. Also the fallback. |
+| WebView | Loads the stream page. The page plays WebRTC or MSE from go2rtc's WebSocket in a `<video>` element. | Explicit or final fallback. |
+| Live | RTSP/TCP video only, with asynchronous Android MediaCodec output to the same surface. | Explicit `live` only. Failure falls back to Media3 for this camera for 30 minutes. |
 | Media3 | ExoPlayer reads go2rtc's RTSP output (`rtsp://<go2rtc host>:8554/<stream>`) over TCP and draws on a `SurfaceView`. Audio is off. | When the saved `player` is `media3`. |
 
 The saved `player` is set with `POST /api/settings` (or the settings screen when it exists). It is read at the start of every play request, so a change applies to the next camera that starts, not to the one on screen.
@@ -24,10 +25,37 @@ drops and reconnects. Release builds ignore this extra and always use standard.
 `NativePlayback.wants(streamName)` asks `PlayerSelector`:
 
 1. The preferred player is the saved `player`. (A per-camera override is planned.)
-2. If the preferred player is Media3 and it failed for this camera in the last 30 minutes, the camera uses the WebView.
+2. Start at the selected player in Live, Media3 (default), WebView order. Skip any player blocked for this camera in the last 30 minutes.
 3. The WebView is never skipped, so every camera always has a player.
 
 One exhausted start sequence of Media3 counts as one failure. A start sequence is 3 failed tries in a row, 5 s and 10 s apart (the shared backoff). A stall of more than 15 s in buffering counts as a failure too, and so does a picture that stops: once Media3 is playing, no new frame for 5 s is a failure (`frozen`), whatever the player state. After a failure the controller plays the same stream again and the selector sends it to the WebView. After 30 minutes the next start of that camera tries Media3 again. Media3 shows the first picture immediately, but resets its retry budget only after three or more distinct frame timestamps spanning at least 5 seconds without a freeze.
+
+## Experimental direct playback
+
+Live is not an ExoPlayer load-control mode. One socket worker negotiates DESCRIBE, SETUP of one
+video track and PLAY, skips RTCP, and sends session OPTIONS keepalives. It requires a 90 kHz
+AVC/HEVC track with SDP parameter sets and plain interleaved TCP. Audio, authentication,
+redirects, UDP, DON fields and interleaved AVC packetization are not supported. Unsupported
+input, negotiation or codec errors, startup timeout (12 s) and freezes (5 s) trigger fallback.
+The existing Media3 container SPS parsers provide dimensions, not scheduling or decoding.
+
+RTP sequence numbers wrap at 65536. A marker commits one Annex B access unit assembled from
+single NALs, STAP-A/AP or FU-A/FU packets. Gaps, truncated fragments and missing markers cost
+the affected unit and dependents until random access. The first usable timestamp becomes zero;
+32-bit wrap is unwrapped, and nonpositive or excessive deltas advance by one tick. This is a
+live, low-delay path, not a B-frame presentation scheduler. Output is rendered immediately.
+
+The input queue holds at most eight complete units, 4 MiB and 500 ms, with a 2 MiB limit per unit.
+Overflow drops the backlog and waits for random access. One coalesced pump uses available codec
+input slots. MediaCodec callbacks, surface lifecycle, release and switching run on the main looper;
+obsolete attempts cannot reclaim the surface. Stop closes the socket, clears the queue and releases
+the codec before another player starts. Queue depth counts access units here, not Media3 packets;
+the live drop count includes units discarded before decoding. These are decoder-output metrics,
+not proof that a panel presented a frame or that hardware acceleration was active.
+
+Run `MEDIAMTX_BIN=/path/to/mediamtx bash scripts/ci/live-jvm.sh` with FFmpeg (libx264 and libx265).
+This optional test generates both streams on loopback TCP port 18554, reassembles 30 frames per
+codec, and feeds them to FFmpeg for independent decode. No emulator or device is used.
 
 ## Layers on the screen
 

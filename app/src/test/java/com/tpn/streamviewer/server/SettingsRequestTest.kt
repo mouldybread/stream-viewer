@@ -21,6 +21,7 @@ class SettingsRequestTest {
 
     @Test
     fun playerAloneIsAccepted() {
+        assertEquals(PlayerKind.LIVE, parse("""{"player":"live"}""").player)
         val change = parse("{\"player\":\"media3\"}")
         assertEquals(PlayerKind.MEDIA3, change.player)
         assertNull(change.lowPower)
@@ -64,8 +65,8 @@ class SettingsRequestTest {
 
     @Test
     fun anUnknownPlayerNamesTheField() {
-        assertBad("Field 'player' must be webview or media3") { parse("{\"player\":\"vlc\"}") }
-        assertBad("Field 'player' must be webview or media3") { parse("{\"player\":\"\"}") }
+        assertBad("Field 'player' must be webview, media3 or live") { parse("{\"player\":\"vlc\"}") }
+        assertBad("Field 'player' must be webview, media3 or live") { parse("{\"player\":\"\"}") }
     }
 
     @Test

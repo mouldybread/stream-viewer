@@ -104,19 +104,28 @@
     function formatPlayback(playback) {
         var p = playback && typeof playback === 'object' ? playback : {};
         var size = p.width && p.height ? p.width + '\u00D7' + p.height : null;
+        var nativePlayer = p.player === 'media3' || p.player === 'live';
         var dropped = p.droppedFrames === null || p.droppedFrames === undefined ? null
-            : (p.totalFrames === null || p.totalFrames === undefined ? String(p.droppedFrames)
+            : (nativePlayer || p.totalFrames === null || p.totalFrames === undefined ? String(p.droppedFrames)
                 : p.droppedFrames + ' of ' + p.totalFrames);
-        return [
+        var rows = [
             { label: 'Player', value: orDash(p.player) },
             { label: 'Transport', value: orDash(p.transport) },
             { label: 'Codec', value: orDash(p.codec) },
             { label: 'Size', value: orDash(size) },
             { label: 'Frame rate', value: orDash(typeof p.fps === 'number' ? Math.round(p.fps * 10) / 10 : null, ' fps') },
-            { label: 'Dropped frames', value: orDash(dropped) },
+            { label: p.player === 'live' ? 'Skipped units' : 'Dropped frames', value: orDash(dropped) },
             { label: 'Live-edge lag', value: orDash(p.liveEdgeLagMs, ' ms') },
             { label: 'Reconnects', value: orDash(p.reconnects) }
         ];
+        if (nativePlayer) {
+            rows.push({ label: 'Output frames', value: orDash(p.totalFrames) },
+                { label: 'First motion', value: orDash(p.firstMotionMs, ' ms') },
+                { label: 'Longest gap', value: orDash(p.maxFrameGapMs, ' ms') },
+                { label: 'Queue age', value: orDash(p.queueAgeMs, ' ms') },
+                { label: 'Decoder', value: orDash(p.decoder) });
+        }
+        return rows;
     }
 
     function pad(n) {

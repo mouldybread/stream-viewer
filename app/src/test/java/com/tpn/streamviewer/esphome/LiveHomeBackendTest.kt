@@ -11,7 +11,7 @@ class LiveHomeBackendTest {
     fun `with no web server it reports the defaults and ignores commands`() {
         val live = LiveHomeBackend { null }
         assertEquals(HomeState(), live.readState())
-        assertEquals(listOf("webview", "media3"), live.playerIds())
+        assertEquals(listOf("webview", "media3", "live"), live.playerIds())
         assertEquals(emptyList<String>(), live.streamNames())
         live.stop()
         live.stopTour()
