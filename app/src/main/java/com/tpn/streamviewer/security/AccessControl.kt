@@ -26,7 +26,10 @@ class AccessControl(
         }
     }
 
-    /** Replaces the code with a different one and ends every session. */
+    /**
+     * Replaces the code with a different one, ends every session and removes the API token, so
+     * nobody who knew the old code keeps a way in.
+     */
     fun regenerateCode(): String = synchronized(lock) {
         val previous = store.getString(KEY_CODE)
         var created = generateCode()
@@ -37,6 +40,7 @@ class AccessControl(
         }
         store.putString(KEY_CODE, created)
         store.remove(KEY_SESSIONS)
+        store.remove(ApiToken.KEY_HASH)
         created
     }
 

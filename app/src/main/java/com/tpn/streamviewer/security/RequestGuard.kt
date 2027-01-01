@@ -26,16 +26,19 @@ sealed class GuardResult {
  * One pipeline that runs before any request body is read: Host, method, body size, Origin,
  * then authentication. It never looks at forwarding headers.
  *
- * A valid session cookie is accepted before the rate limiter is consulted: a token has 256 bits,
- * so there is nothing to guess, and a lockout caused by someone else's wrong codes must not
- * shut a signed-in browser out. Access codes sent in a header stay rate limited.
+ * A valid session cookie, and then an `Authorization: Bearer` API token, are accepted before the
+ * rate limiter is consulted: both have 256 bits, so there is nothing to guess, and a lockout
+ * caused by someone else's wrong codes must not shut them out. A bearer token that does not match
+ * is refused without falling back to the access code. Access codes sent in a header stay rate
+ * limited.
  */
 class RequestGuard(
     private val access: AccessControl,
     private val limiter: RateLimiter,
     private val serverPort: Int,
     private val deviceAddresses: () -> Set<String>,
-    private val maxBodyBytes: Long = MAX_BODY_BYTES
+    private val maxBodyBytes: Long = MAX_BODY_BYTES,
+    private val apiToken: ApiToken? = null
 ) {
     fun check(req: RequestInfo): GuardResult {
         val host = req.headers["host"]
@@ -75,6 +78,15 @@ class RequestGuard(
         val session = parseCookie(req.headers["cookie"], SESSION_COOKIE)
         if (session != null && access.isValidSession(session)) {
             return GuardResult.Allow
+        }
+
+        val bearer = ApiToken.fromHeader(req.headers["authorization"])
+        if (bearer != null) {
+            return if (apiToken != null && apiToken.matches(bearer)) {
+                GuardResult.Allow
+            } else {
+                GuardResult.Reject(401, "Invalid API token")
+            }
         }
 
         val wait = limiter.retryAfterSeconds(req.peerAddress)

@@ -126,6 +126,28 @@
         </div>
     </div>
 
+    <div class="section" id="token-section">
+        <h2><span class="icon icon-info" aria-hidden="true"></span>API Token</h2>
+        <div class="tile-row">
+            <div class="tile">
+                <span class="tile-label">API token</span>
+                <div class="tile-value" id="token-state">Checking&hellip;</div>
+            </div>
+        </div>
+        <div class="form-group">
+            <label for="token-value">New token</label>
+            <input type="text" id="token-value" class="hidden" readonly autocomplete="off" autocapitalize="off" spellcheck="false">
+            <div class="hint hidden" id="token-hint">Shown only once. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A new access code on the TV removes it.</div>
+        </div>
+        <div class="button-row">
+            <button type="button" id="token-make">Make token</button>
+            <button type="button" id="token-copy" class="secondary hidden"><span class="icon icon-copy" aria-hidden="true"></span>Copy token</button>
+            <button type="button" id="token-hide" class="secondary hidden"><span class="icon icon-eye-off" aria-hidden="true"></span>Hide</button>
+            <button type="button" id="token-revoke" class="danger">Remove token</button>
+        </div>
+        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>For Home Assistant and scripts. Unlike the access code, the token is not locked out by wrong codes from other devices.</div>
+    </div>
+
     <div class="section">
         <h2><span class="icon icon-description" aria-hidden="true"></span>Device Logs</h2>
         <div class="button-row">
@@ -175,5 +197,6 @@
 <script src="actions.js"></script>
 <script src="app.js"></script>
 <script src="esphome.js"></script>
+<script src="token.js"></script>
 </body>
 </html>
