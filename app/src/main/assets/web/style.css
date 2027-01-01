@@ -271,6 +271,15 @@ input[type="checkbox"] { cursor: pointer; }
 .modal.open { display: block; }
 .modal-card { max-width: 500px; margin: 50px auto; background: var(--surface); padding: 30px; border-radius: 8px; box-shadow: 0 4px 20px var(--shadow); }
 .modal-card h2 { color: var(--accent); margin-bottom: 20px; }
+#token-section .token-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; }
+#token-section .token-row h2 { margin: 0; }
+.token-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.token-modal.open { display: flex; align-items: center; justify-content: center; }
+.token-modal .modal-card { width: 100%; max-width: 480px; margin: 0; padding: 24px; }
+.token-warning { color: var(--err); font-size: 16px; margin-bottom: 15px; }
+.token-copy-row { display: flex; gap: 10px; align-items: stretch; }
+.token-copy-row input { flex: 1; min-width: 0; padding: 10px; border: 2px solid var(--border); border-radius: 5px; background: var(--surface-alt); color: var(--text); font-family: 'Courier New', monospace; font-size: 13px; }
+.token-modal-actions { display: flex; justify-content: flex-end; margin-top: 20px; }
 .modal-tip { color: var(--muted); font-size: 12px; margin: 10px 0 20px 0; padding: 10px; background: var(--surface-alt); border-radius: 5px; }
 .offscreen { position: fixed; opacity: 0; }
 .login-container { max-width: 420px; padding-top: 60px; }
