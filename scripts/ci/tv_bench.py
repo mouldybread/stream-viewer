@@ -135,6 +135,7 @@ class Publisher:
         script = Path(__file__).parent / "fake-go2rtc" / "fake-go2rtc.sh"
         env = dict(os.environ, FAKE_GO2RTC_DIR=str(self.root), FFMPEG_BIN=self.ffmpeg)
         proc = subprocess.run(["bash", str(script), "plug", "cam1"], env=env, timeout=40,
+                              start_new_session=True,
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         check(proc.returncode == 0, "publisher-restart-failed")
         self.interrupted = False

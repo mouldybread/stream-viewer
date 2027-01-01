@@ -184,6 +184,21 @@ class BenchTest(unittest.TestCase):
         with patch("tv_bench.HARDWARE", self.folder.parent), self.assertRaisesRegex(tv.Failure, "invalid-fixture"):
             tv.Publisher(self.folder)
 
+    def test_only_an_interrupted_fixture_restarts_and_survives_the_cli(self):
+        fixture = tv.Publisher.__new__(tv.Publisher)
+        fixture.root = self.folder
+        fixture.events = self.folder / "events.log"
+        fixture.events.touch()
+        fixture.ffmpeg = "ffmpeg"
+        with patch("tv_bench.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+            fixture.restore()
+            run.assert_not_called()
+            fixture.interrupted = True
+            fixture.restore()
+            fixture.restore()
+            run.assert_called_once()
+            self.assertTrue(run.call_args.kwargs["start_new_session"])
+            self.assertEqual(["plug", "cam1"], run.call_args.args[0][-2:])
 
 if __name__ == "__main__":
     unittest.main()
