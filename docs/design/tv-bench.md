@@ -63,6 +63,28 @@ fresh output file; restart selected stages with `--from-step` and `--through-ste
 9. Live only: 12 hours continuous.
 10. Live only: 12 hours touring.
 
+## Separate publisher disconnect experiment
+
+Unlike the absent-source switch, `disconnect` tests an established reader. It is deliberately
+outside the suite. It requires Linux with Python pidfd support, a separate instance of
+`scripts/ci/fake-go2rtc/fake-go2rtc.sh`, its working directory below `build/hardware/` and
+an otherwise idle fixture. The reviewer supplies the usual reverse mappings; the runner
+does not change them. Do not use this mode with private inputs.
+
+```sh
+python3 -B scripts/ci/tv_bench.py --serial "$SERIAL" --mode disconnect --player media3 \
+  --fixture-dir "$FAKE_GO2RTC_DIR" --output build/hardware/disconnect-media3.jsonl
+```
+
+Repeat with `--player live` and a new output file. After proving motion, the runner checks
+the fresh reader event, directory ownership, loopback config, exact generated FFmpeg
+arguments, executable and fixture log descriptor. Only the pinned cam1 publisher receives
+SIGTERM. The runner waits for reader closure and restores that publisher in cleanup. It
+does not issue another play command. A new reader and rising output on the same logical
+camera are required. A recovery on a different player is reported, but fails the same-player
+gate. If interrupted or restoration fails, the reviewer should check the publisher before
+continuing. This tests publisher loss, not loss of the ADB transport or Wi-Fi.
+
 ## Evidence
 
 Each JSONL line is flushed and synced. The file is created exclusively with mode 0600. Only

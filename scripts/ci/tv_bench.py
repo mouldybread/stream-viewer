@@ -8,6 +8,8 @@ import json
 import os
 import re
 import secrets
+import select
+import shutil
 import signal
 import statistics
 import subprocess
@@ -21,7 +23,7 @@ ACTIVITY = PACKAGE + "/com.tpn.streamviewer.MainActivity"
 HOST = "127.0.0.1:19090"
 HARDWARE = Path(__file__).resolve().parents[2] / "build" / "hardware"
 MODES = ("smoke", "sweep", "switch", "cold", "steady", "rapid", "resume", "offline",
-         "fallback", "low-power", "continuous", "tour", "suite")
+         "fallback", "low-power", "continuous", "tour", "disconnect", "suite")
 # Per player: two warm switches and ten rapid commands per respective cycle.
 SUITE = (("cold", 30, 3), ("switch", 50, 3), ("steady", 1, 1800), ("tour", 1, 1800),
          ("low-power", 1, 900), ("rapid", 50, 3), ("resume", 50, 3), ("offline", 20, 3),
@@ -74,6 +76,68 @@ def until(seconds, predicate, reason, interval=0.5):
             return value
         time.sleep(interval)
     raise Failure(reason)
+
+
+class Publisher:
+    """A single synthetic publisher. Never signal an arbitrary numeric PID or the server."""
+    def __init__(self, directory):
+        self.root = directory.resolve(strict=True)
+        check(HARDWARE.resolve() in self.root.parents and self.root.stat().st_uid == os.getuid(),
+              "not-private-fixture")
+        for name in ("events.log", "ffmpeg-cam1.pid", "ffmpeg-cam1.log", "mediamtx.yml", "mediamtx.pid",
+                     "mediamtx.log"):
+            path = self.root / name
+            check(not path.is_symlink() and path.is_file() and path.stat().st_uid == os.getuid()
+                  and path.stat().st_nlink == 1, "invalid-fixture-files")
+        lines = (self.root / "mediamtx.yml").read_text().splitlines()
+        check("rtspAddress: 127.0.0.1:8554" in lines and "rtspTransports: [tcp]" in lines,
+              "not-loopback-fixture")
+        self.events = self.root / "events.log"
+        self.offset = self.events.stat().st_size
+        self.pidfile = self.root / "ffmpeg-cam1.pid"
+        self.ffmpeg = shutil.which("ffmpeg")
+        check(self.ffmpeg and hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"),
+              "pidfd-and-ffmpeg-required")
+
+    def seen(self, event):
+        with self.events.open() as log:
+            log.seek(self.offset)
+            return any(line.split()[1:] == [event, "cam1"] for line in log)
+
+    def unplug(self):
+        check(self.seen("open") and not self.seen("close"), "not-a-single-active-reader")
+        pid = int(self.pidfile.read_text())
+        check(pid > 1, "invalid-publisher")
+        handle = os.pidfd_open(pid)
+        try:
+            proc = Path("/proc") / str(pid)
+            argv = (proc / "cmdline").read_bytes().decode().rstrip("\0").split("\0")
+            check(proc.stat().st_uid == os.getuid() and (proc / "exe").samefile(self.ffmpeg) and
+                  argv[1:] == ("-nostdin -loglevel warning -re -f lavfi -i testsrc2=size=640x360:rate=15 "
+                               "-c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline "
+                               "-g 15 -pix_fmt yuv420p -f rtsp -rtsp_transport tcp "
+                               "rtsp://127.0.0.1:8554/cam1").split() and
+                  (proc / "fd/2").samefile(self.root / "ffmpeg-cam1.log"), "wrong-publisher")
+            signal.pidfd_send_signal(handle, signal.SIGTERM)
+            self.interrupted = True
+            check(select.select([handle], [], [], 8)[0], "publisher-stop-timeout")
+            check(int(self.pidfile.read_text()) == pid, "publisher-changed")
+            self.pidfile.unlink()
+        finally:
+            os.close(handle)
+
+    interrupted = False
+
+    def restore(self):
+        if not self.interrupted:
+            return
+        self.offset = self.events.stat().st_size
+        script = Path(__file__).parent / "fake-go2rtc" / "fake-go2rtc.sh"
+        env = dict(os.environ, FAKE_GO2RTC_DIR=str(self.root), FFMPEG_BIN=self.ffmpeg)
+        proc = subprocess.run(["bash", str(script), "plug", "cam1"], env=env, timeout=40,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(proc.returncode == 0, "publisher-restart-failed")
+        self.interrupted = False
 
 
 class Bench:
@@ -239,6 +303,8 @@ class Suite:
         check(not self.options.stop_file.exists(), "stop-requested")
         s = self.device.api("status")
         self.latest = metrics(s["playback"])
+        self.latest["activePlayer"] = s["playback"]["player"] if s["playback"]["player"] in (
+            "media3", "live", "webview") else None
         return s
 
     def trial(self, player, index, duration, action="play"):
@@ -320,6 +386,42 @@ class Suite:
         self.emit("fallback", player=player, round=self.round)
         self.device.stop()
 
+    def disconnect(self, player):
+        fixture = Publisher(self.options.fixture_dir)
+        self.trial(player, 0, 3, "before-disconnect")
+        before = self.status()
+        started = clock()
+        try:
+            fixture.unplug()
+            until(10, lambda: fixture.seen("close"), "reader-never-closed")
+            self.emit("disconnected", player=player, round=self.round)
+            time.sleep(2)
+        finally:
+            fixture.restore()
+        # No play or settings calls during recovery. A fallback remains visible and fails parity.
+        restored = clock()
+        until(60, lambda: fixture.seen("open"), "reader-not-reopened")
+        def sample():
+            s = self.status()
+            p = s["playback"]
+            check(s["streamName"] == "cam1" and s["player"] == player and s["playing"], "logical-change")
+            if s.get("benchSession") == before["benchSession"] and p["reconnects"] == 0:
+                return False
+            return s if (s.get("benchSession") and p["firstMotionMs"] is not None and
+                         (p["totalFrames"] or 0) >= 2) else False
+        fresh = until(35, sample, "no-recovery")
+        initial = fresh["playback"]["totalFrames"]
+        def advancing():
+            s = sample()
+            return s if (s and s["benchSession"] == fresh["benchSession"] and
+                         s["playback"]["totalFrames"] > initial) else False
+        end = until(10, advancing, "recovery-frozen")
+        owner = end["playback"]["player"]
+        self.emit("recovery", player=player, round=self.round, activePlayer=owner,
+                  outageMs=round(1000 * (clock() - started)), afterRestoreMs=round(1000 * (clock() - restored)),
+                  **metrics(end["playback"]))
+        check(owner == player, "recovery-used-fallback")
+
     def run(self):
         self.setup()
         opt = self.options
@@ -342,6 +444,9 @@ class Suite:
                     self.latest = {}
                     self.emit("begin", player=player, stream=index + 1, round=self.round)
                     try:
+                        if mode == "disconnect":
+                            self.disconnect(player)
+                            continue
                         if mode in ("offline", "fallback"):
                             self.trial(player, 0, 2, "before-loss")
                             self.offline(player)
@@ -433,6 +538,7 @@ def main():
     parser.add_argument("--player", choices=("both", "media3", "live"), default="both")
     parser.add_argument("--profile", choices=("standard", "short", "long"), default="standard")
     parser.add_argument("--config", help="private JSON file or - for stdin; default uses synthetic streams")
+    parser.add_argument("--fixture-dir", type=Path, help="only disconnect: dedicated fixture under build/hardware")
     parser.add_argument("--cycles", type=int)
     parser.add_argument("--seconds", type=int)
     parser.add_argument("--output", required=True, help="new private JSONL file")
@@ -440,6 +546,8 @@ def main():
     parser.add_argument("--from-step", type=int, default=1, choices=range(1, len(SUITE) + 1))
     parser.add_argument("--through-step", type=int, default=len(SUITE), choices=range(1, len(SUITE) + 1))
     args = parser.parse_args()
+    if (args.mode == "disconnect") != bool(args.fixture_dir) or (args.fixture_dir and args.config):
+        parser.error("disconnect requires an isolated synthetic --fixture-dir and no private config")
     if not (1 <= (args.cycles if args.cycles is not None else 1) <= 1000 and
             1 <= (args.seconds if args.seconds is not None else 1) <= 86400):
         parser.error("invalid positive trial count or duration")

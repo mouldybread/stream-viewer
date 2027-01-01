@@ -20,6 +20,7 @@ class DeviceFake:
         self.names = []
         self.player = "media3"
         self.low = False
+        self.server_url = None
 
     def sleep(self, seconds):
         self.now += seconds
@@ -52,12 +53,16 @@ class DeviceFake:
 
     def api(self, path, body=None):
         if path == "config":
+            self.server_url = body["go2rtcUrl"]
             self.start(body["streamName"])
         elif path == "settings":
             self.player, self.low = body["player"], body["lowPower"]
         elif path == "cameras":
             self.names = [c["streamName"] for c in body]
         elif path == "tour/start":
+            # /api/config must prime the URL that getSavedGo2rtcUrl returns, even after stop.
+            if not self.server_url:
+                raise AssertionError("tour without server")
             self.tour = self.now
         elif path == "status":
             if self.tour is not None:
@@ -125,6 +130,8 @@ class BenchTest(unittest.TestCase):
 
     def test_each_mode_completes_with_fake_motion(self):
         for mode in tv.MODES[:-1]:
+            if mode == "disconnect":
+                continue
             with self.subTest(mode=mode):
                 suite = self.simulate(mode)
                 self.assertEqual(set(tv.summarize(suite.rows)["medians"]), {"live", "media3"})
@@ -150,6 +157,32 @@ class BenchTest(unittest.TestCase):
         (self.folder / "stop").touch()
         with self.assertRaisesRegex(tv.Failure, "stop-requested"):
             self.simulate("steady")
+
+    def test_disconnect_restores_publisher_without_another_play(self):
+        fake = DeviceFake()
+        opt = SimpleNamespace(mode="disconnect", config=None, cycles=1, seconds=2, player="live",
+                              fixture_dir=self.folder, stop_file=self.folder / "stop")
+        fixture = Mock()
+        fixture.seen.return_value = True
+        fixture.restore.side_effect = lambda: fake.start("cam1")
+        suite = tv.Suite(fake, opt, Mock())
+        suite.play = Mock(wraps=suite.play)
+        with patch("tv_bench.Publisher", return_value=fixture), patch("tv_bench.clock", lambda: fake.now), \
+                patch("tv_bench.time.sleep", fake.sleep):
+            suite.run()
+            suite.play.assert_called_once_with("cam1")
+            fixture.unplug.assert_called_once()
+            fixture.restore.assert_called_once()
+            fixture.seen.return_value = False
+            with self.assertRaisesRegex(tv.Failure, "reader-never-closed"):
+                suite.run()
+            self.assertEqual(fixture.restore.call_count, 2)
+
+    def test_disconnect_rejects_external_directory_and_unverified_publisher(self):
+        with self.assertRaisesRegex(tv.Failure, "not-private-fixture"):
+            tv.Publisher(self.folder)
+        with patch("tv_bench.HARDWARE", self.folder.parent), self.assertRaisesRegex(tv.Failure, "invalid-fixture"):
+            tv.Publisher(self.folder)
 
 
 if __name__ == "__main__":
