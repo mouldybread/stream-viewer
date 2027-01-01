@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -16,13 +17,24 @@ import androidx.core.content.ContextCompat
  * the system, not in the process, so it survives the kill. Each time it fires it sets the next one
  * and starts the service, so the web server is back within [INTERVAL_MS] even if the restart was
  * refused. A force-stop removes the alarm, as it should.
+ *
+ * Android 12 and later refuse a foreground service start from this alarm, so there it would only wake
+ * the device to be refused. It is not set there; START_STICKY, boot and the app's own update
+ * (BootReceiver) start the service instead.
  */
 object ServiceWatchdog {
     const val ACTION = "com.tpn.streamviewer.WATCHDOG"
     private const val TAG = "ServiceWatchdog"
     private const val INTERVAL_MS = 30_000L
 
+    /** Whether the alarm can start the service on this Android version. */
+    fun canStartService(sdk: Int): Boolean = sdk < Build.VERSION_CODES.S
+
     fun arm(context: Context) {
+        if (!canStartService(Build.VERSION.SDK_INT)) {
+            cancel(context)
+            return
+        }
         try {
             val alarms = context.getSystemService(AlarmManager::class.java) ?: return
             alarms.setAndAllowWhileIdle(
@@ -59,7 +71,6 @@ class WatchdogReceiver : BroadcastReceiver() {
         try {
             ContextCompat.startForegroundService(context, Intent(context, StreamViewerService::class.java))
         } catch (e: Exception) {
-            // Android 12 and later can refuse a foreground service start from the background.
             Log.w("WatchdogReceiver", "Could not start the service from the watchdog", e)
         }
     }
