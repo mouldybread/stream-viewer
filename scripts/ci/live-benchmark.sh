@@ -11,6 +11,8 @@ RUNS=${RUNS:-3}
 STEADY_SECONDS=${STEADY_SECONDS:-15}
 PROFILE=${PROFILE:-standard}
 LIVE_FIRST=${LIVE_FIRST:-0}
+USE_ADB_REVERSE=${USE_ADB_REVERSE:-0}
+[[ $USE_ADB_REVERSE =~ ^[01]$ ]] || die "invalid USE_ADB_REVERSE"
 [[ $LIVE_FIRST =~ ^[01]$ ]] || die "invalid LIVE_FIRST"
 [[ $RUNS =~ ^[1-9][0-9]?$ && $STEADY_SECONDS =~ ^[1-9][0-9]{0,3}$ && $STEADY_SECONDS -ge 5 ]] ||
     die "invalid trial count or steady interval (minimum 5 seconds)"
@@ -27,7 +29,9 @@ if [[ ${3:-} != --existing-fixture ]]; then
 fi
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 port=""
+reversed=()
 cleanup() {
+    local remote
     if [[ -n ${port:-} ]]; then
         if [[ -n $CODE ]]; then
             http "${AUTH[@]}" -X POST "$BASE/api/stop" >/dev/null
@@ -35,6 +39,9 @@ cleanup() {
         fi
         adb forward --remove "tcp:$port" || true
     fi
+    for remote in "${reversed[@]}"; do
+        adb reverse --remove "$remote" || true
+    done
     if ((owned)); then
         fake stop || true
         rm -rf "$FAKE_GO2RTC_DIR"
@@ -46,6 +53,13 @@ if ((owned)); then
     fake start || die "loopback fixture failed"
 fi
 [[ -f $EVENTS ]] || die "missing fixture event log"
+if ((USE_ADB_REVERSE)); then
+    for remote in tcp:8554 tcp:1984; do
+        adb reverse --no-rebind "$remote" "$remote" || die "cannot reserve $remote on emulator"
+        reversed+=("$remote")
+    done
+    GO2RTC=http://127.0.0.1:1984
+fi
 if [[ $2 != --installed ]]; then
     adb install -r -g "$2" >/dev/null || die "APK installation failed"
 fi

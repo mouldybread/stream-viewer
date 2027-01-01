@@ -72,6 +72,12 @@ borrowed fixture. `--installed` requires the matching debug build. The default i
 Use `LIVE_FIRST=1 RUNS=1` for a live-first diagnostic, not for a performance decision.
 `PROFILE=standard` is the unchanged Media3 default; short and long only affect Media3.
 
+If the emulator has no route to `10.0.2.2`, prefix the command with `USE_ADB_REVERSE=1`.
+This points go2rtc at `http://127.0.0.1:1984` on the emulator and routes TCP ports 8554
+(RTSP) and 1984 (HTTP) to the host through ADB. Existing reverse mappings are not replaced.
+On exit, including a partial setup failure, only mappings created by this run are removed.
+Use the same transport for both players and all profiles; ADB adds its own overhead.
+
 Read the per-trial JSON and final medians. Startup is the time from opening the attempt to a
 later output timestamp, not just decoder configuration or the first picture. Output must
 continue during the sample. Wrong player, session overlap, a restart, overflow or missing

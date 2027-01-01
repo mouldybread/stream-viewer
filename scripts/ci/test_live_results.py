@@ -55,12 +55,44 @@ class ResultsTest(unittest.TestCase):
                                      ("emulator-5554", "--disposable-emulator", 2)):
             run = subprocess.run(
                 ["/bin/bash", "-c", stub, "_", str(script), flag, "test.apk"],
-                env={"PATH": str(self.folder), "ANDROID_SERIAL": serial},
+                env={"PATH": str(self.folder), "ANDROID_SERIAL": serial, "USE_ADB_REVERSE": "1"},
                 text=True, capture_output=True)
             self.assertNotEqual(0, run.returncode)
             self.assertEqual(probes, run.stderr.count("adb -s"))
             self.assertNotIn(" install ", run.stderr)
             self.assertNotIn(" forward ", run.stderr)
+            self.assertNotIn(" reverse ", run.stderr)
+
+    def test_reverse_cleanup_only_removes_owned_ports(self):
+        script = Path(__file__).with_name("live-benchmark.sh")
+        for tool in ("tr", "dirname", "mktemp", "rm"):
+            (self.folder / tool).symlink_to("/usr/bin/" + tool)
+        (self.folder / "events.log").touch()
+        stub = """
+            command() {
+                shift 3
+                echo "$*" >&2
+                case "$*" in
+                    'shell getprop ro.kernel.qemu') echo 1 ;;
+                    'reverse --no-rebind '*) [[ $3 != "$BUSY" ]] ;;
+                    'reverse --remove '*) return 0 ;;
+                    *) return 1 ;;
+                esac
+            }
+            source "$@"
+        """
+        ports = ["tcp:8554", "tcp:1984"]
+        for busy, owned in (("tcp:8554", 0), ("tcp:1984", 1), ("none", 2)):
+            run = subprocess.run(
+                ["/bin/bash", "-c", stub, "_", str(script), "--disposable-emulator",
+                 "--installed", "--existing-fixture"],
+                env={"PATH": str(self.folder), "ANDROID_SERIAL": "emulator-5554",
+                     "USE_ADB_REVERSE": "1", "BUSY": busy, "FAKE_GO2RTC_DIR": str(self.folder)},
+                text=True, capture_output=True)
+            self.assertNotEqual(0, run.returncode)  # port busy, or deliberate forward failure
+            calls = [line for line in run.stderr.splitlines() if line.startswith("reverse ")]
+            self.assertEqual([f"reverse --no-rebind {p} {p}" for p in ports[:owned + 1]] +
+                             [f"reverse --remove {p}" for p in ports[:owned]], calls)
 
 
 if __name__ == "__main__":
