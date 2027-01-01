@@ -57,7 +57,13 @@ the affected unit and dependents until random access. The first usable timestamp
 live, low-delay path, not a B-frame presentation scheduler. Output is rendered immediately.
 
 The input queue holds at most eight complete units, 4 MiB and 500 ms, with a 2 MiB limit per unit.
-Overflow drops the backlog and waits for random access. One coalesced pump uses available codec
+When four or more units are pending, a new random-access frame replaces that backlog.
+At a limit the queue keeps the newest complete keyframe and every subsequent unit if they
+still fit all three bounds. Otherwise it drops the backlog and waits for random access.
+For depth or byte pressure without a newer queued keyframe, the RTSP reader can wait up
+to 12 ms for space before dropping a reference. Poll and close wake it without blocking
+the main looper on a condition. Hard limit hits still count as overflows; proactive trims
+are counted as drops, not overflows. One coalesced pump uses available codec
 input slots. MediaCodec callbacks, surface lifecycle, release and switching run on the main looper;
 obsolete attempts cannot reclaim the surface. Stop closes the socket, clears the queue and releases
 the codec before another player starts. Queue depth counts access units here, not Media3 packets;

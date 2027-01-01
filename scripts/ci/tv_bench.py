@@ -31,7 +31,11 @@ SUITE = (("cold", 30, 3), ("switch", 50, 3), ("steady", 1, 1800), ("tour", 1, 18
 METRICS = ("firstFrameMs", "firstMotionMs", "maxFrameGapMs", "totalFrames", "fps",
            "width", "height", "droppedFrames", "reconnects", "queueOverflows", "bufferedMs",
            "queueBytes", "queueAgeMs", "queueDepth", "benchAttempt",
-           "benchInitialBufferMs", "benchTargetMs", "benchSeekDelayMs")
+           "benchInitialBufferMs", "benchTargetMs", "benchSeekDelayMs",
+           "benchSampleMs", "benchPacketGapMs", "benchUnits100Ms", "benchMainDelayMs",
+           "benchInputGapMs", "benchOutputGapMs", "benchInputWaitMs", "benchOverflowMask",
+           "benchOverflowDepth", "benchOverflowAgeMs", "benchOfferedBytes",
+           "benchKeyTrims", "benchReaderWaitMs")
 clock = time.monotonic
 
 
@@ -270,7 +274,42 @@ def startup_reason(s, stream, default):
     return default
 
 
-def moving(status, player, stream, old=None, alternate=False, *, starting=True):
+class OverflowGuard:
+    """Only for opted-in Live endurance runs. Counters reset on tour switches."""
+    def __init__(self, emit):
+        self.emit = emit
+        self.owner = self.previous = self.pending = None
+        self.count = 0
+
+    def observe(self, status):
+        p = status["playback"]
+        owner = (status["benchSession"], p.get("benchAttempt"))
+        if owner != self.owner:
+            check(self.pending is None, "overflow-recovery-interrupted")
+            self.owner, self.count = owner, 0
+        now = clock()
+        count = p.get("queueOverflows")
+        check(type(count) is int and count >= self.count, "overflow-counter-invalid")
+        frames = p.get("totalFrames") or 0
+        if count > self.count:
+            self.emit("overflow", delta=count - self.count, **metrics(p))
+            check(count == self.count + 1 and
+                  (self.previous is None or now - self.previous >= 60), "repeated-overflow")
+            self.count, self.previous = count, now
+            self.pending = (frames, 0)
+        elif self.pending is not None:
+            elapsed = now - self.previous
+            check(elapsed <= 5, "overflow-recovery-timeout")
+            last, rises = self.pending
+            check(frames >= last, "counter-reset")
+            if frames > last and status["playing"] and p.get("firstMotionMs") is not None:
+                self.pending = (frames, rises + 1)
+                if rises + 1 == 2:
+                    self.pending = None
+                    self.emit("overflow-recovered", observedMs=round(elapsed * 1000), **metrics(p))
+
+
+def moving(status, player, stream, old=None, alternate=False, *, starting=True, guard=None):
     """Ignore acknowledgements for an earlier start; never count a fallback as success."""
     p = status["playback"]
     check(status["player"] == player, "preference-changed")
@@ -287,8 +326,11 @@ def moving(status, player, stream, old=None, alternate=False, *, starting=True):
         return False
     check(p["player"] == player, "unexpected-fallback")
     check(status.get("benchAlternate") is alternate, "wrong-source")
-    check(p["reconnects"] == 0 and p.get("queueOverflows") in (None, 0), "retry-or-overflow")
+    check(p["reconnects"] == 0 and (guard is not None or p.get("queueOverflows") in (None, 0)), "retry-or-overflow")
     check((p.get("maxFrameGapMs") or 0) < 5000, "freeze")
+    if guard is not None and not (starting and p.get("firstMotionMs") is None
+                                  and p.get("queueOverflows") is None):
+        guard.observe(status)
     return status if (status["playing"] and p["firstMotionMs"] is not None and
                       (p["totalFrames"] or 0) >= 2) else False
 
@@ -342,6 +384,8 @@ class Suite:
         self.round = self.errors = 0
         self.latest = {}
         self.rows = []
+        self.guard = OverflowGuard(emit) if getattr(options, "tolerate_overflow", False) else None
+        self.last_timing = None
 
     def setup(self):
         self.device.stop()
@@ -365,6 +409,11 @@ class Suite:
         self.latest = metrics(s["playback"])
         self.latest["activePlayer"] = s["playback"]["player"] if s["playback"]["player"] in (
             "media3", "live", "webview") else None
+        if self.guard and "benchSampleMs" in self.latest:
+            key = (self.latest.get("benchAttempt"), self.latest["benchSampleMs"])
+            if key != self.last_timing:
+                self.emit("timing", **self.latest)
+                self.last_timing = key
         return s
 
     def trial(self, player, index, duration, action="play"):
@@ -401,7 +450,7 @@ class Suite:
         def started_motion():
             nonlocal pending
             pending = self.status()
-            return moving(pending, player, name, old, low)
+            return moving(pending, player, name, old, low, guard=self.guard)
         initial = until(40, started_motion, lambda: startup_reason(pending, name, "no-motion"))
         observed = round((clock() - started) * 1000)
         token = initial["benchSession"]
@@ -412,7 +461,7 @@ class Suite:
         while clock() - begin < duration + 20:
             time.sleep(1)
             s = self.status()
-            check(moving(s, player, name, alternate=low, starting=False)
+            check(moving(s, player, name, alternate=low, starting=False, guard=self.guard)
                   and s["benchSession"] == token, "session-replaced")
             p = s["playback"]
             check(p.get("benchAttempt") == attempt, "attempt-replaced")
@@ -422,7 +471,8 @@ class Suite:
             if count > last:
                 progress, last = now, count
             check(now - progress < 5, "stale-output")
-            if now - begin >= duration and last > first and progress == now:
+            if (now - begin >= duration and last > first and progress == now
+                    and (self.guard is None or self.guard.pending is None)):
                 break
             if now - heartbeat >= 30:
                 check(self.device.shell("pidof", PACKAGE) == self.device.pid, "process-changed")
@@ -553,24 +603,26 @@ class Suite:
             pending = self.status()
             if not pending["tourActive"] or pending["streamName"] != self.names[0]:
                 return False
-            moving(pending, player, self.names[0], old=token)  # Validate ownership as soon as it is visible.
+            moving(pending, player, self.names[0], old=token, guard=self.guard)
             return fresh_session(pending, token)
         until(12, initial, lambda: startup_reason(pending, self.names[0], "tour-start-timeout"))
         begin = switched = progress = heartbeat = clock()
         cpu = self.device.cpu()
         index, attempt, last, visits = -1, None, 0, 0
-        while clock() - begin < seconds or visits < 2 or not last:
+        while (clock() - begin < seconds or visits < 2 or not last
+               or (self.guard is not None and self.guard.pending is not None)):
             time.sleep(1)
             s = self.status()
             now = clock()
             check(s["tourActive"] and now - switched < 30, "tour-stalled")
             if index < 0 or s["streamName"] != self.names[index]:
+                check(self.guard is None or self.guard.pending is None, "overflow-recovery-interrupted")
                 check(index < 0 or last > 1, "tour-no-motion")
                 index = (index + 1) % len(self.names)
                 check(s["streamName"] == self.names[index], "tour-order")
                 switched = progress = now
                 last = 0
-            if not moving(s, player, self.names[index], old=token, starting=not last):
+            if not moving(s, player, self.names[index], old=token, starting=not last, guard=self.guard):
                 check(now - switched < 12 and not last, startup_reason(s, self.names[index], "tour-no-motion"))
                 continue
             if not last:
@@ -608,6 +660,12 @@ def summarize(rows):
     return {"medians": medians}
 
 
+def suite_stages(short_endurance):
+    if not short_endurance:
+        return SUITE
+    return SUITE[:8] + (("continuous", 1, 10800), ("tour", 1, 3600))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -622,7 +680,16 @@ def main():
     parser.add_argument("--stop-file", type=Path, default=HARDWARE / "tv-bench.stop")
     parser.add_argument("--from-step", type=int, default=1, choices=range(1, len(SUITE) + 1))
     parser.add_argument("--through-step", type=int, default=len(SUITE), choices=range(1, len(SUITE) + 1))
+    parser.add_argument("--tolerate-overflow", action="store_true",
+                        help="Live suite steps 9-10 only: require recovery after isolated overflows")
+    parser.add_argument("--short-endurance", action="store_true",
+                        help="Live suite: 3 hours continuous then 1 hour touring")
     args = parser.parse_args()
+    if args.short_endurance and (args.mode != "suite" or args.player != "live" or
+                                 args.from_step != 9 or args.through_step != 10):
+        parser.error("--short-endurance requires --mode suite --player live --from-step 9 --through-step 10")
+    if args.tolerate_overflow and (args.mode != "suite" or args.from_step < 9 or args.player != "live"):
+        parser.error("--tolerate-overflow requires --mode suite --from-step 9 or 10 --player live")
     if (args.mode == "disconnect") != bool(args.fixture_dir) or (args.fixture_dir and args.config):
         parser.error("disconnect requires an isolated synthetic --fixture-dir and no private config")
     if not (1 <= (args.cycles if args.cycles is not None else 1) <= 1000 and
@@ -661,14 +728,15 @@ def main():
                 device.connect()
                 if args.mode == "suite":
                     requested = args.player
-                    for step, (mode, cycles, seconds) in enumerate(SUITE, 1):
+                    for step, (mode, cycles, seconds) in enumerate(suite_stages(args.short_endurance), 1):
                         if not args.from_step <= step <= args.through_step:
                             continue
                         if step >= 9 and requested == "media3":
                             continue
                         args.mode, args.cycles, args.seconds = mode, cycles, seconds
                         args.player = "live" if step >= 9 else requested
-                        emit("stage", step=step, player=args.player, cycles=cycles, seconds=seconds)
+                        emit("stage", step=step, player=args.player, cycles=cycles, seconds=seconds,
+                             tolerateOverflow=args.tolerate_overflow)
                         suite.rows.clear()
                         suite.run()
                     args.mode = "suite"

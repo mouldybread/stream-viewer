@@ -2,6 +2,9 @@ package com.tpn.streamviewer.player.live
 
 import java.io.ByteArrayOutputStream
 import java.util.ArrayDeque
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal enum class VideoCodec(val mime: String, val label: String) {
     AVC("video/avc", "h264"), HEVC("video/hevc", "h265")
@@ -172,7 +175,10 @@ internal class RtpAssembler(private val codec: VideoCodec, private val payload: 
 }
 
 /** Only complete, recent units can reach MediaCodec. A lost reference invalidates all dependents. */
-internal class LiveQueue {
+internal class LiveQueue(private val timing: LiveTiming? = null) {
+    private val lock = ReentrantLock()
+    private val space = lock.newCondition()
+    private var waiting = false
     private val units = ArrayDeque<AccessUnit>()
     private var bytes = 0
     private var needKey = true
@@ -182,10 +188,34 @@ internal class LiveQueue {
 
     data class Stats(val depth: Int, val bytes: Int, val ageMs: Long, val dropped: Long, val overflows: Int)
 
-    @Synchronized fun offer(unit: AccessUnit): Boolean {
+    /** Only the RTSP reader can wait. Never block the callback thread or wait on a keyframe. */
+    fun offer(unit: AccessUnit, fromReader: Boolean = false): Boolean = lock.withLock {
         if (closed) return false
-        if (units.size >= MAX_DEPTH || bytes + unit.data.size > MAX_BYTES || age(unit.atMs) > MAX_AGE_MS) {
-            overflow()
+        var now = unit.atMs
+        // A fresh random-access point supersedes a burst already waiting for the decoder.
+        if (unit.key && unit.data.size <= MAX_BYTES && units.size >= MAX_DEPTH / 2 &&
+            !exceeds(now, unit.data.size)) {
+            discardPrefix(units.size)
+            timing?.trim()
+        }
+        if (fromReader && !unit.key && exceeds(now, unit.data.size) && age(now) <= MAX_AGE_MS &&
+            unit.data.size <= MAX_BYTES && !hasNewerKey()) {
+            val start = System.nanoTime()
+            var left = TimeUnit.MILLISECONDS.toNanos(READER_WAIT_MS)
+            waiting = true
+            try {
+                while (!closed && left > 0 && exceeds(now, unit.data.size)) {
+                    left = space.awaitNanos(left)
+                    now = unit.atMs + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                }
+            } finally {
+                waiting = false
+            }
+            if (closed) return false
+            timing?.readerWait(now - unit.atMs)
+        }
+        if (exceeds(now, unit.data.size)) {
+            recover(now, unit.data.size, unit.key)
         }
         if ((needKey && !unit.key) || unit.data.size > MAX_BYTES) {
             dropped++
@@ -197,31 +227,55 @@ internal class LiveQueue {
         return true
     }
 
-    @Synchronized fun poll(now: Long): AccessUnit? {
-        if (age(now) > MAX_AGE_MS) overflow()
+    fun poll(now: Long): AccessUnit? = lock.withLock {
+        if (age(now) > MAX_AGE_MS) recover(now, 0, false)
+        if (waiting) space.signal()
         val unit = units.pollFirst() ?: return null
         bytes -= unit.data.size
         return unit
     }
 
-    @Synchronized fun stats(now: Long) = Stats(units.size, bytes, age(now), dropped, overflows)
+    fun stats(now: Long) = lock.withLock { Stats(units.size, bytes, age(now), dropped, overflows) }
 
-    @Synchronized fun close() {
+    fun close() = lock.withLock {
         closed = true
         units.clear()
         bytes = 0
+        space.signalAll()
     }
 
     private fun age(now: Long) = units.peekFirst()?.let { (now - it.atMs).coerceAtLeast(0) } ?: 0L
-    private fun overflow() {
+    private fun exceeds(now: Long, incoming: Int) =
+        (incoming > 0 && units.size >= MAX_DEPTH) || bytes.toLong() + incoming > MAX_BYTES || age(now) > MAX_AGE_MS
+
+    private fun hasNewerKey() = units.size > 1 && units.indexOfLast { it.key } > 0
+
+    private fun discardPrefix(count: Int) {
+        repeat(count) { bytes -= units.removeFirst().data.size }
+        dropped += count
+    }
+
+    private fun recover(now: Long, incoming: Int, incomingKey: Boolean) {
+        timing?.overflow(units.size, age(now), bytes, incoming)
         overflows++
-        dropped += units.size
-        units.clear()
-        bytes = 0
+        // Keep the newest complete decodable suffix, never splice across a missing reference.
+        if (!incomingKey) {
+            val cut = units.indexOfLast { it.key }
+            if (cut > 0) {
+                discardPrefix(cut)
+                if (!exceeds(now, incoming)) {
+                    timing?.trim()
+                    return
+                }
+            }
+        }
+        discardPrefix(units.size)
+        if (incomingKey && incoming <= MAX_BYTES) timing?.trim()
         needKey = true
     }
 
     companion object {
+        private const val READER_WAIT_MS = 12L
         const val MAX_DEPTH = 8
         const val MAX_BYTES = 4 * 1024 * 1024
         const val MAX_AGE_MS = 500L

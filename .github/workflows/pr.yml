@@ -185,7 +185,9 @@ jobs:
         run: node --test app/src/test/web/*.test.js
 
       - name: Live benchmark guard and metrics
-        run: python3 -B scripts/ci/test_live_results.py
+        run: |
+          python3 -B scripts/ci/test_live_results.py
+          python3 -B scripts/ci/test_tv_bench.py
 
       - name: API contract check
         run: python3 scripts/ci/ha-contract.py

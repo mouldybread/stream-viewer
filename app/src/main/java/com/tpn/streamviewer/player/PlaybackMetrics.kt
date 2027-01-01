@@ -28,7 +28,8 @@ data class PlaybackMetrics(
     internal val benchAttempt: Long? = null,
     internal val benchInitialBufferMs: Long? = null,
     internal val benchTargetMs: Long? = null,
-    internal val benchSeekDelayMs: Long? = null
+    internal val benchSeekDelayMs: Long? = null,
+    internal val benchTiming: Map<String, Long>? = null
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "player" to player?.id,

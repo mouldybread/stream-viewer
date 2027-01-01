@@ -16,6 +16,7 @@ internal object PlaybackJson {
             metrics.benchInitialBufferMs?.let { out.put("benchInitialBufferMs", it) }
             metrics.benchTargetMs?.let { out.put("benchTargetMs", it) }
             metrics.benchSeekDelayMs?.let { out.put("benchSeekDelayMs", it) }
+            metrics.benchTiming?.forEach { (key, value) -> out.put(key, value) }
         }
         return out
     }
