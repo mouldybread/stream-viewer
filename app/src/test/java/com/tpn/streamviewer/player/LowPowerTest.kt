@@ -14,6 +14,9 @@ class LowPowerTest {
     @Test
     fun `old rows retain defaults and the API and storage round trip an alternate`() {
         val legacy = CameraJson.read(old, 7)
+        assertEquals("webrtc", legacy.protocol)
+        assertEquals("webrtc", CameraHandlers.parseCamera(JSONArray().put(old), 0).protocol)
+        assertEquals("mse", CameraJson.read(JSONObject(old.toString()).put("protocol", "mse"), 0).protocol)
         assertNull(legacy.lowPowerStreamName)
         assertEquals(7, legacy.order)
         assertFalse(CameraJson.write(legacy).has("lowPowerStreamName"))
@@ -38,6 +41,19 @@ class LowPowerTest {
         assertEquals(regular, small.normal().resolve(cameras))
         assertEquals("yard", PlayRequest("http://host", "yard", "mse", true).resolve(cameras).sourceName)
         assertFalse(regular.resolve(cameras).usingAlternate)
+    }
+
+    @Test
+    fun globalSwitchUsesOnlyKnownSubstreamsAndNeverChainsThem() {
+        val main = CameraJson.read(old, 0)
+        val sub = main.copy(id = "b", streamName = "front_sub", enabled = false)
+        val cameras = listOf(main, sub, sub.copy(id = "c", streamName = "front_sub_sub"))
+        val request = PlayRequest("http://host", "front", "webrtc", true)
+        assertEquals("front_sub", request.resolve(cameras).sourceName)
+        assertEquals("front", request.normal().resolve(cameras).sourceName)
+        assertEquals("front", request.resolve(listOf(main)).sourceName)
+        assertEquals("front_sub", PlayRequest("http://host", "front_sub", "webrtc", true).resolve(cameras).sourceName)
+        assertEquals("front-sub", request.resolve(listOf(main, sub.copy(streamName = "front-sub"))).sourceName)
     }
 
     @Test

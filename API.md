@@ -53,7 +53,7 @@ The server runs in a background service with a notification, so it answers when 
 
 Every route except `GET /api/health` and `POST /api/login` needs one of these:
 
-- **API token (Home Assistant and scripts):** `Authorization: Bearer <token>`. Make the token on the web page (**API Token**, **Make token**) or with `POST /api/token/regenerate`. It is 64 hex characters, shown once; the device keeps only its hash. It is not rate limited, so it keeps working while wrong access codes have locked other clients out. A wrong token is 401 and never falls back to the access code.
+- **API token (Home Assistant and scripts):** `Authorization: Bearer <token>`. Generate the token on the web page (**API Token**, **Generate token**) or with `POST /api/token/regenerate`. It is 64 hex characters, shown once; the device keeps only its hash. It is not rate limited, so it keeps working while wrong access codes have locked other clients out. A wrong token is 401 and never falls back to the access code.
 - **Access code:** the 6-digit code in the `X-Access-Code` header. The code is shown on the TV (hold the select button on the remote). Wrong codes are rate limited: five from one address lock that address, and twenty from any addresses within ten minutes lock every access-code client out until the window clears. An attacker on the network can keep that global lockout going for as long as they keep sending new wrong codes. An address that repeats the same wrong code, such as a script with a stale code, counts towards its own lockout but only once towards the twenty. The API token and signed-in browsers are not affected.
 - **Browser session:** sign in once with `POST /api/login` and keep the `sv_session` cookie.
 
@@ -137,7 +137,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera-names
 
 ### POST /api/cameras
 
-Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `lowPowerStreamName` (same validation as `streamName`; omitted, null or blank clears it), `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `mse`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`. 500 when the list could not be written.
+Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `lowPowerStreamName` (same validation as `streamName`; omitted, null or blank clears it), `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `webrtc`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`. 500 when the list could not be written.
 
 Required fields: none
 
@@ -153,7 +153,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera/a
 
 ### POST /api/config
 
-Plays a stream. `go2rtcUrl` must be the go2rtc server saved in the app or another private network address; internet addresses are refused with 400. Optional: `protocol` (`mse`, `webrtc` or `auto`; default `mse`). Returns `streamName` and `protocol` with 200 when the screen plays it. When the screen is not open the answer is 202 with `queued: true`, and the stream plays when the screen opens.
+Plays a stream. `go2rtcUrl` must be the go2rtc server saved in the app or another private network address; internet addresses are refused with 400. Optional: `protocol` (`mse`, `webrtc` or `auto`; default `webrtc`). Returns `streamName` and `protocol` with 200 when the screen plays it. When the screen is not open the answer is 202 with `queued: true`, and the stream plays when the screen opens.
 
 Required fields: go2rtcUrl, streamName
 
@@ -205,7 +205,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/scan-cam
 
 ### GET /api/status
 
-Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower`, `tourInterval` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player`, `lowPower` and `tourInterval` are the saved settings (see `GET /api/settings`). `playback` says what the screen is doing and has `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. `playback.player` is the player in use (`webview`, `media3` or `live`), which differs from `player` after a fallback. A value that cannot be measured is `null`, never a guess. The Media3 player reports actual video outputs, and `transport` is `rtp-tcp`. The WebView reports what the stream page measures: the frame counters, `fps`, the size, `codec`, `transport` (`webrtc` or `mse`), `liveEdgeLagMs` (MSE only) and `reconnects`; right after a start only `player` is set until the page's first report. See `docs/design/playback.md`.
+Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower`, `tourInterval` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player`, `lowPower` and `tourInterval` are the saved settings (see `GET /api/settings`). `playback` says what the screen is doing and has `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. `playback.player` is the player in use (`webview`, `media3` or `live`), which differs from `player` after a fallback. A value that cannot be measured is `null`, never a guess. The Media3 player reports actual video outputs, and `transport` is `rtp-tcp`. The WebView reports what the stream page measures: the frame counters, `fps`, the size, `codec`, `transport` (`webrtc` or `mse`), `liveEdgeLagMs` (MSE only) and `reconnects`; right after a start only `player` is set until the page's first report. See `docs/design/playback.md`. The top-level `protocol` is a WebView preference, not the active transport. Live and Media3 both use RTSP over TCP.
 
 Native metrics also include `decoder`, `firstFrameMs`, `firstMotionMs`, `maxFrameGapMs`, `bufferedMs`, `queueBytes`, `queueDepth`, `queueAgeMs` and `queueOverflows`. Frame count, arrival rate and gaps measure frames sent to the surface for the current decoder attempt, not panel refresh or the advertised frame rate. Startup is measured from opening the attempt to first output and first later presentation timestamp. The receive queue is sampled, not a peak. Unavailable values are null.
 
@@ -293,7 +293,7 @@ Saves one or more settings. `player` is `live`, `media3` or `webview`, in any le
 
 Both native players need RTSP port 8554 on go2rtc. The default `live` player accepts RTSP/TCP H.264 or H.265 video only. Unsupported input or exhausted retries send that camera to Media3. Three consecutive Media3 failures send it to WebView. Each failed player is skipped for that camera for 30 minutes. Choosing `media3` skips Live, and choosing `webview` skips both native players.
 
-When `lowPower` is enabled, both native and WebView players try `lowPowerStreamName` on the first matching saved camera. If absent or unavailable, playback uses the normal stream. Status, tour and control commands retain the original `streamName`.
+`lowPower` is a single global switch. All players prefer an existing `lowPowerStreamName` mapping, otherwise a saved stream named `<streamName>_sub` or `<streamName>-sub`, in that order. Without a usable match they play the normal stream. Controls and status keep the original `streamName`.
 
 Required fields: none
 

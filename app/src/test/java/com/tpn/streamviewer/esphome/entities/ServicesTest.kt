@@ -36,7 +36,7 @@ class ServicesTest {
         assertEquals(listOf("stream_name", "protocol"), play.args.map { it.name })
         assertEquals(listOf(ServiceArgType.STRING, ServiceArgType.STRING), play.args.map { it.type })
         assertEquals(listOf(false, true), play.args.map { it.optional })
-        assertEquals("mse", play.args[1].defaultValue)
+        assertEquals("webrtc", play.args[1].defaultValue)
         assertEquals(listOf("duration"), tour.args.map { it.name })
         assertEquals(ServiceArgType.INT, tour.args[0].type)
         assertTrue(tour.args[0].optional)
@@ -60,15 +60,15 @@ class ServicesTest {
 
     @Test
     fun `play_stream plays the camera with the protocol it was given`() {
-        assertTrue(call(play, text("HALL"), text("webrtc")))
-        assertEquals(listOf("HALL" to "webrtc"), backend.plays)
+        assertTrue(call(play, text("HALL"), text("mse")))
+        assertEquals(listOf("HALL" to "mse"), backend.plays)
     }
 
     @Test
-    fun `play_stream uses mse when the protocol is empty or left out`() {
+    fun `play_stream uses webrtc when the protocol is empty or left out`() {
         assertTrue(call(play, text("HALL"), text("")))
         assertTrue(call(play, text("GARAGE")))
-        assertEquals(listOf("HALL" to "mse", "GARAGE" to "mse"), backend.plays)
+        assertEquals(listOf("HALL" to "webrtc", "GARAGE" to "webrtc"), backend.plays)
     }
 
     @Test

@@ -136,7 +136,7 @@ class EsphomeServerServicesTest {
         val (client, _) = listed(server())
         client.send(ExecuteServiceRequest(key("play_stream"), listOf(text("HALL"), ExecuteServiceArgument())))
         pingAnswered(client)
-        assertEquals(listOf("HALL" to "mse"), backend.plays)
+        assertEquals(listOf("HALL" to "webrtc"), backend.plays)
     }
 
     @Test

@@ -54,7 +54,7 @@ test('camera text and ids never become markup', () => {
         enabled: true,
         protocol: 'mse'
     };
-    const item = SV.buildCameraItem(fakeDoc(), hostile, true);
+    const item = SV.buildCameraItem(fakeDoc(), hostile, false);
     const nodes = collect(item);
 
     const tags = new Set(nodes.map((n) => n.tagName));
@@ -77,7 +77,7 @@ test('camera text and ids never become markup', () => {
 
 test('camera row has a drag handle, three actions and a protocol button per protocol', () => {
     const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'webrtc' };
-    const nodes = collect(SV.buildCameraItem(fakeDoc(), cam, true));
+    const nodes = collect(SV.buildCameraItem(fakeDoc(), cam, false));
     const actions = nodes.map((n) => n.attributes['data-action']).filter(Boolean);
     assert.deepEqual(actions.sort(), ['delete', 'drag', 'protocol', 'protocol', 'test', 'toggle']);
     const active = nodes.filter((n) => n.tagName === 'BUTTON' && n.className === 'active');
@@ -87,7 +87,7 @@ test('camera row has a drag handle, three actions and a protocol button per prot
 
 test('every camera button says what it does, for a screen reader and a tooltip', () => {
     const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'mse' };
-    const buttons = collect(SV.buildCameraItem(fakeDoc(), cam, true))
+    const buttons = collect(SV.buildCameraItem(fakeDoc(), cam, false))
         .filter((n) => n.tagName === 'BUTTON' && n.attributes['data-action'] !== 'protocol');
     assert.equal(buttons.length, 4);
     for (const b of buttons) {
@@ -98,7 +98,7 @@ test('every camera button says what it does, for a screen reader and a tooltip',
 
 test('a camera is moved by its handle, not by dragging the whole row', () => {
     const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'mse' };
-    const item = SV.buildCameraItem(fakeDoc(), cam, true);
+    const item = SV.buildCameraItem(fakeDoc(), cam, false);
     assert.equal(item.attributes.draggable, undefined);
     const handle = collect(item).find((n) => n.className === 'drag-handle');
     assert.ok(handle, 'the row has no drag handle');
@@ -116,14 +116,30 @@ test('the handle works with a pointer and with the arrow keys', () => {
     assert.match(read('style.css'), /button\.drag-handle\s*\{[^}]*touch-action:\s*none/);
 });
 
-test('without WebRTC support only MSE is offered', () => {
-    assert.deepEqual(SV.protocolsFor(false), ['mse']);
-    assert.deepEqual(SV.protocolsFor(true), ['mse', 'webrtc']);
-    const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: false, protocol: 'mse' };
+test('TV protocol defaults to WebRTC independently of the remote browser', () => {
+    const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: false };
     const item = SV.buildCameraItem(fakeDoc(), cam, false);
     const protocolButtons = collect(item).filter((n) => n.attributes['data-action'] === 'protocol');
-    assert.equal(protocolButtons.length, 1);
+    assert.deepEqual(protocolButtons.map(b => b.attributes['data-protocol']), ['webrtc', 'mse']);
+    assert.equal(protocolButtons[0].className, 'active');
+    assert.ok(!collect(item).some(n => n.tagName === 'INPUT'));
+    assert.equal((read('index.html').match(/id="low-power-toggle"/g) || []).length, 1);
     assert.ok(item.className.includes('disabled'));
+});
+
+test('now playing reports the actual player, never the requested WebView protocol', () => {
+    const s = { streamName: 'Front', protocol: 'mse' };
+    assert.equal(SV.nowPlaying(s), 'Front');
+    for (const [player, transport, label] of [['live', 'rtp-tcp', 'Live RTSP'],
+        ['media3', 'rtp-tcp', 'Media3 RTSP'], ['webview', 'webrtc', 'WebRTC'],
+        ['webview', 'mse', 'MSE'], ['webview', null, 'WebView']]) {
+        assert.equal(SV.nowPlaying({ ...s, playback: { player, transport } }), 'Front (' + label + ')');
+    }
+});
+
+test('token creation uses Generate token in markup and after refresh', () => {
+    assert.match(read('index.html'), /id="token-make">Generate token<\/button>/);
+    assert.match(read('token.js'), /view\.exists \? 'Replace token' : 'Generate token'/);
 });
 
 test('empty state is plain text', () => {
@@ -182,7 +198,7 @@ test('the camera key ignores the order of the array and notices every shown chan
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { enabled: false })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { name: 'B2' })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { protocol: 'webrtc' })]));
-    assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { lowPowerStreamName: 'sub' })]));
+    assert.equal(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { lowPowerStreamName: 'sub' })]));
     assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a]));
     assert.equal(SV.cameraKey(null), SV.cameraKey([]));
 });
@@ -346,7 +362,7 @@ test('every data-action in the page or the builders is handled', () => {
     const handled = new Set([...read('app.js').matchAll(/case '([a-z-]+)':/g)].map((m) => m[1]));
     const used = new Set([...read('index.html').matchAll(/data-action="([^"]+)"/g)].map((m) => m[1]));
     const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'mse' };
-    collect(SV.buildCameraItem(fakeDoc(), cam, true)).forEach((n) => {
+    collect(SV.buildCameraItem(fakeDoc(), cam, false)).forEach((n) => {
         if (n.attributes['data-action']) used.add(n.attributes['data-action']);
     });
     assert.ok(used.size >= 15);
@@ -361,7 +377,7 @@ test('every icon the page, the row builder and app.js use has a style rule', () 
     for (const playing of [true, false]) {
         for (const enabled of [true, false]) {
             const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled, protocol: 'mse' };
-            collect(SV.buildCameraItem(fakeDoc(), cam, true, playing)).forEach((n) => {
+            collect(SV.buildCameraItem(fakeDoc(), cam, playing)).forEach((n) => {
                 const m = /^icon icon-([a-z-]+)$/.exec(n.className);
                 if (m) used.add(m[1]);
             });

@@ -1,12 +1,14 @@
 package com.tpn.streamviewer.player
 
+import com.tpn.streamviewer.security.CameraInput
+
 /** Playback state that MainActivity kept in private fields, shared by the player classes. */
 class PlayerState {
     internal val gate = PlaybackGate()
     internal var profile = BufferProfile.STANDARD
     var currentGo2rtcUrl: String = ""
     var currentStreamName: String = ""
-    var currentProtocol: String = "mse"
+    var currentProtocol: String = CameraInput.DEFAULT_PROTOCOL
     var pendingPlayRequest = false
     var lastStreamActivity = 0L
     var lastErrorRecoveryTime = 0L

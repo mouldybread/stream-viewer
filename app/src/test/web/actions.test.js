@@ -72,15 +72,14 @@ function setup(options = {}) {
 
 const writes = (t) => t.device.requests.filter((r) => r.method === 'POST');
 
-test('camera alternate can be set, retained through edits and cleared without renaming the camera', async () => {
-    const t = setup();
-    assert.equal((await t.actions.setLowPowerStream('a', 'front-sub')).ok, true);
+test('a WebView preference edit preserves legacy mappings and does not restart Live', async () => {
+    const t = setup({ status: { playing: true, streamName: 'front', protocol: 'mse', playback: { player: 'live' } } });
+    t.device.cameras[0].lowPowerStreamName = 'front-sub';
     await t.actions.setProtocol('a', 'webrtc');
     assert.equal(t.device.cameras[0].lowPowerStreamName, 'front-sub');
     assert.equal(t.device.cameras[0].streamName, 'front');
-    assert.equal((await t.actions.setLowPowerStream('a', 'x'.repeat(129))).ok, false);
-    await t.actions.setLowPowerStream('a', '');
-    assert.equal(t.device.cameras[0].lowPowerStreamName, undefined);
+    assert.deepEqual(writes(t).map(r => r.url), ['/api/cameras']);
+    assert.equal(t.actions.setLowPowerStream, undefined);
 });
 
 // ---- no lost updates ---------------------------------------------------------------

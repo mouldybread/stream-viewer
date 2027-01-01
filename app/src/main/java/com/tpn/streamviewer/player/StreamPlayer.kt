@@ -13,8 +13,16 @@ data class PlayRequest(
     val usingAlternate get() = sourceName != streamName
 
     fun resolve(cameras: List<CameraConfig>): PlayRequest {
-        val alternate = if (lowPower) cameras.firstOrNull { it.streamName == streamName }?.lowPowerStreamName else null
-        return copy(sourceName = alternate?.takeIf { it.isNotBlank() } ?: streamName)
+        if (!lowPower) return copy(sourceName = streamName)
+        val saved = cameras.firstOrNull { it.streamName == streamName } ?: return this
+        // Preserve existing explicit mappings. Never probe an unsaved or unrelated stream.
+        val mapped = saved.lowPowerStreamName?.takeIf { it.isNotBlank() }
+        if (mapped != null) return copy(sourceName = mapped)
+        if (streamName.endsWith("_sub", true) || streamName.endsWith("-sub", true)) return this
+        val alternate = listOf("${streamName}_sub", "$streamName-sub").firstOrNull { candidate ->
+            cameras.any { it.streamName == candidate }
+        }
+        return copy(sourceName = alternate ?: streamName)
     }
 
     fun normal() = copy(lowPower = false, sourceName = streamName)

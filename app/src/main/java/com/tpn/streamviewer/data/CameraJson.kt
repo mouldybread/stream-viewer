@@ -11,7 +11,8 @@ internal object CameraJson {
         name = obj.getString("name"),
         streamName = obj.getString("streamName"),
         enabled = obj.optBoolean("enabled", true),
-        protocol = obj.optString("protocol", "mse"),
+        protocol = (obj.opt("protocol") as? String)?.takeIf(CameraInput::isValidProtocol)
+            ?.lowercase() ?: CameraInput.DEFAULT_PROTOCOL,
         order = obj.optInt("order", index),
         lowPowerStreamName = (obj.opt("lowPowerStreamName") as? String)?.takeIf(CameraInput::isValidStreamName)
     )

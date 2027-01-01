@@ -13,6 +13,7 @@ import android.widget.Toast
 import com.tpn.streamviewer.AndroidWebServer
 import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.data.CameraRepository
+import com.tpn.streamviewer.security.CameraInput
 import java.net.URLEncoder
 
 /**
@@ -160,7 +161,7 @@ class PlayerController(
     fun playStream(
         go2rtcUrl: String,
         streamName: String,
-        protocol: String = "mse",
+        protocol: String = CameraInput.DEFAULT_PROTOCOL,
         forceFullReload: Boolean = false,
         regularOnly: Boolean = false
     ) {

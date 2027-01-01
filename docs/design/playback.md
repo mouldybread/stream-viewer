@@ -14,7 +14,7 @@ Set `player` in the web interface or with `POST /api/settings`. When no valid pr
 
 ## Choosing a player
 
-Low-power mode is off by default. Edit the optional stream name below a camera in the web UI. Saving the camera array accepts `lowPowerStreamName` under the same length and control-character limits as `streamName`; blank, omitted or null clears it. This refers to an existing go2rtc stream. The player resolves the first saved match by logical stream name, so duplicate names share its choice. A failed alternate falls back to the normal source on the same player before any player penalty. Both paths use the logical name for controls and status.
+Low-power mode is off by default. One switch covers all cameras. A saved mapping takes priority for compatibility. Otherwise, for `front` the player looks for an existing saved `front_sub`, then `front-sub`. It never probes unsaved names or chains suffixes. A failed alternate falls back to the normal source on the same player before any player penalty. Controls and status keep the original stream name.
 
 For buffer comparisons with a debug APK, launch the same disposable emulator activity with
 `--es debug_buffer_profile standard`, `short` or `long` before the next start. These select

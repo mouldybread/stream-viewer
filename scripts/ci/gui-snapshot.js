@@ -138,7 +138,10 @@ async function draw(browser, base, theme, problems) {
     await page.goto(base + '/');
     await page.waitForSelector('.camera-item');
     await page.waitForFunction(() => document.getElementById('connection-state').className === 'conn conn-connected');
-    await page.waitForFunction((text) => document.getElementById('now-playing').textContent === text, PLAYING + ' (mse)');
+    await page.waitForFunction((text) => document.getElementById('now-playing').textContent === text, PLAYING + ' (Live RTSP)');
+    if (await page.locator('.camera-item input').count() || await page.locator('#low-power-toggle').count() !== 1) {
+        problems.push(theme + ' expected a single global low-power switch and no camera text boxes');
+    }
     await page.waitForFunction(() => document.getElementById('esphome-state').textContent === 'On');
     await page.waitForFunction(() => document.getElementById('burn-in-state').textContent.length > 0);
     const applied = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
