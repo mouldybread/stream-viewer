@@ -100,7 +100,7 @@ class RequestGuard(
                 limiter.recordSuccess(req.peerAddress)
                 return GuardResult.Allow
             }
-            limiter.recordFailure(req.peerAddress)
+            limiter.recordFailure(req.peerAddress, code)
             return GuardResult.Reject(401, "Invalid access code")
         }
 
