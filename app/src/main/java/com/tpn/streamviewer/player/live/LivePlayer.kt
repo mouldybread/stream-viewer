@@ -10,6 +10,7 @@ import android.view.SurfaceView
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.NalUnitUtil
+import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.player.FrameWatchdog
 import com.tpn.streamviewer.player.OutputStats
 import com.tpn.streamviewer.player.PerfLog
@@ -90,7 +91,8 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
     private inner class Attempt(private val url: String) {
         private val started = SystemClock.elapsedRealtime()
         private val session = LiveRtsp(url)
-        private val queue = LiveQueue()
+        private val timing = if (BuildConfig.TV_BENCH) LiveTiming() else null
+        private val queue = LiveQueue(timing)
         private val output = OutputStats(started)
         private val pumpPending = AtomicBoolean()
         private val inputs = ArrayDeque<Int>()
@@ -133,10 +135,15 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
                             }
                         }
                     }, { packet ->
-                        val unit = reader.accept(packet, SystemClock.elapsedRealtime())
+                        val now = SystemClock.elapsedRealtime()
+                        timing?.packet(now)
+                        val unit = reader.accept(packet, now)
+                        if (unit != null) timing?.unit(now)
                         // Coalesce wakeups: a slow decoder must not produce a growing Handler queue.
-                        if (unit != null && queue.offer(unit) && pumpPending.compareAndSet(false, true)) {
+                        if (unit != null && queue.offer(unit, fromReader = true) && pumpPending.compareAndSet(false, true)) {
+                            val posted = if (timing != null) SystemClock.elapsedRealtime() else 0L
                             main.post {
+                                timing?.dispatch(posted, SystemClock.elapsedRealtime())
                                 pumpPending.set(false)
                                 guarded { pump() }
                             }
@@ -174,11 +181,13 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
 
         private val callbacks = object : MediaCodec.Callback() {
             override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = guarded {
+                timing?.input(SystemClock.elapsedRealtime())
                 inputs.addLast(index)
                 pump()
             }
 
             override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) = guarded {
+                timing?.output(SystemClock.elapsedRealtime())
                 check(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM == 0)
                 val render = info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
                 codec.releaseOutputBuffer(index, render)
@@ -219,6 +228,10 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
                 device.queueInputBuffer(index, 0, unit.data.size, unit.ptsUs,
                     if (unit.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
             }
+            if (timing != null && inputs.isEmpty()) {
+                val now = SystemClock.elapsedRealtime()
+                if (queue.stats(now).depth > 0) timing.waiting(now)
+            }
         }
 
         private fun refresh(now: Long) {
@@ -228,7 +241,8 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
                 width = width.takeIf { it > 0 }, height = height.takeIf { it > 0 },
                 droppedFrames = depth.dropped + (assembler?.dropped ?: 0L),
                 decoder = decoder?.name, queueBytes = depth.bytes, queueDepth = depth.depth,
-                queueAgeMs = depth.ageMs, queueOverflows = depth.overflows, reconnects = recovery.reconnects
+                queueAgeMs = depth.ageMs, queueOverflows = depth.overflows, reconnects = recovery.reconnects,
+                benchTiming = timing?.sample(now)
             ))
         }
 

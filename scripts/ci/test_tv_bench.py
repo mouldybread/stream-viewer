@@ -91,6 +91,80 @@ class DeviceFake:
 
 
 class BenchTest(unittest.TestCase):
+    def test_short_endurance_preserves_standard_suite(self):
+        short = tv.suite_stages(True)
+        self.assertEqual(short[:8], tv.SUITE[:8])
+        self.assertEqual(short[8:], (("continuous", 1, 10800), ("tour", 1, 3600)))
+        self.assertEqual(tv.suite_stages(False)[8:], (("continuous", 1, 43200), ("tour", 1, 43200)))
+
+    def test_timing_allowlist_and_deduplication(self):
+        fake = DeviceFake()
+        fake.player = "live"
+        fake.start("cam1")
+        s = fake.api("status")
+        s["playback"].update(benchSampleMs=2010, benchPacketGapMs=850, benchOverflowMask=1,
+                             benchInputWaitMs=120, benchPrivate="hidden", benchMainDelayMs=5)
+        fake.api = Mock(return_value=s)
+        emit = Mock()
+        suite = tv.Suite(fake, SimpleNamespace(config=None, tolerate_overflow=True,
+                                              stop_file=self.folder / "stop"), emit)
+        suite.status()
+        suite.status()
+        self.assertEqual(emit.call_count, 1)
+        self.assertEqual(emit.call_args.kwargs["benchPacketGapMs"], 850)
+        self.assertNotIn("benchPrivate", emit.call_args.kwargs)
+        s["playback"]["benchSampleMs"] += 2000
+        suite.status()
+        self.assertEqual(emit.call_count, 2)
+
+    def test_endurance_overflow_recovery(self):
+        fake = DeviceFake()
+        fake.player = "live"
+        fake.start("camera")
+        events = []
+        guard = tv.OverflowGuard(lambda event, **kw: events.append(event))
+        def sample(t, frames, count=1, **fields):
+            s = fake.api("status")
+            s["playback"].update(totalFrames=frames, queueOverflows=count, **fields)
+            with patch("tv_bench.clock", return_value=t):
+                return tv.moving(s, "live", "camera", guard=guard)
+        sample(0, 20)
+        sample(1, 20)
+        sample(2, 30)
+        self.assertIsNotNone(guard.pending)
+        sample(3, 40)
+        sample(4, 50)
+        self.assertEqual(events, ["overflow", "overflow-recovered"])
+        self.assertIsNone(guard.pending)
+        fake.start("next")
+        fake.start("camera")
+        sample(20, 10, 0)
+        with self.assertRaisesRegex(tv.Failure, "repeated-overflow"):
+            sample(59, 20, 1)
+        sample(61, 25, 1)
+        with self.assertRaisesRegex(tv.Failure, "overflow-recovery-timeout"):
+            sample(67, 26)
+
+    def test_tolerance_does_not_mask_other_failures(self):
+        fake = DeviceFake()
+        fake.player = "live"
+        fake.start("camera")
+        s = fake.api("status")
+        p = s["playback"]
+        p["queueOverflows"] = 1
+        with self.assertRaisesRegex(tv.Failure, "retry-or-overflow"):
+            tv.moving(s, "live", "camera")
+        for field, value, reason in [("reconnects", 1, "retry-or-overflow"),
+                                     ("maxFrameGapMs", 5000, "freeze"),
+                                     ("queueOverflows", 2, "repeated-overflow")]:
+            with patch.dict(p, {field: value}), self.assertRaisesRegex(tv.Failure, reason):
+                tv.moving(s, "live", "camera", guard=tv.OverflowGuard(Mock()))
+        guard = tv.OverflowGuard(Mock())
+        tv.moving(s, "live", "camera", guard=guard)
+        p["benchAttempt"] += 1
+        with self.assertRaisesRegex(tv.Failure, "overflow-recovery-interrupted"):
+            tv.moving(s, "live", "camera", guard=guard)
+
     def setUp(self):
         self.mock = patch("tv_bench.subprocess.run", side_effect=AssertionError("no real subprocess"))
         self.mock.start()

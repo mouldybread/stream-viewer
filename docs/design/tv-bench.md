@@ -63,6 +63,18 @@ fresh output file; restart selected stages with `--from-step` and `--through-ste
 9. Live only: 12 hours continuous.
 10. Live only: 12 hours touring.
 
+For a four-hour diagnostic instead, use `--mode suite --player live --from-step 9
+--through-step 10 --short-endurance`. This runs three hours continuously and
+one hour switching every 20 seconds. Overflow tolerance is a separate option.
+
+For a separate recovery-tolerant run, add `--tolerate-overflow` to
+`--mode suite --player live --from-step 9`. This does not change the player.
+Each isolated overflow is logged. Two subsequent samples must show increasing
+frame counts within five seconds on the same session and decoder attempt.
+A switch before recovery, multiple overflows in a sample or a second overflow
+within 60 seconds (even across cameras) fails the run. Freeze, reconnect and
+fallback checks remain strict. Report these results separately from strict runs.
+
 ## Separate publisher disconnect experiment
 
 Unlike the absent-source switch, `disconnect` tests an established reader. It is deliberately
@@ -95,6 +107,29 @@ without switching to Media3. Its bounded delays are 1, 2 and 4 seconds. Use the 
 
 ## Evidence
 
+With a timing-enabled bench APK, tolerant Live runs emit a numeric `timing` row
+for each new observed snapshot (normally every two seconds). Interval peaks:
+`benchPacketGapMs` measures time between RTP reads, not wire arrival;
+`benchUnits100Ms` counts the busiest 100 ms bucket of assembled frames;
+`benchMainDelayMs` measures the wait for a posted pump on the main thread.
+`benchInputGapMs` and `benchOutputGapMs` measure time between codec callbacks;
+`benchInputWaitMs` measures waiting for an input slot while video is queued.
+Callback gaps alone do not prove decoder starvation. Compare adjacent snapshots,
+including the sample following recovery. The last overflow snapshot persists
+until the next overflow or decoder change: `benchOverflowMask` bits 1/2/4
+mean frame count/byte limit/age, with pre-clear `benchOverflowDepth`,
+`benchOverflowAgeMs` and `benchOfferedBytes` (including the incoming frame).
+Do not count repeated snapshots of one overflow as separate incidents.
+`benchKeyTrims` counts keyframe trims per decoder attempt, including proactive
+replacement. `benchReaderWaitMs` is the peak intentional wait for input queue
+space in the interval. Account for that wait when interpreting RTP read gaps.
+
+For direct LAN playback, use a restricted synthetic RTSP/TCP server on 8554
+with the same two generated sources. Confirm both streams are readable from
+the TV before switching. Use the private `--config -` input with the server
+origin and synthetic names instead of ADB reverse. ADB is still used for
+control and sampling. Label tunnelled and direct results separately.
+
 Bench-only attempt IDs increase per decoder within the app process. They are null in
 backoff. On Media3 the first reported buffered position is `benchInitialBufferMs`. Compare
 it with the rounded catch-up destination `benchTargetMs`. A `benchSeekDelayMs` of zero
@@ -107,7 +142,7 @@ ordinal stream numbers and allowlisted metrics are reported. Require a final `co
 and successful exit. Startup and gaps are decoder-output observations; `observedMs` also
 includes dispatch, polling delay and, for cold starts, launch. The bench-only session token
 is published after the native start, not on HTTP acknowledgement. Tests reject stale tokens,
-missing motion, wrong player or alternate, fallback, retry, queue overflow and freezes on
+missing motion, wrong player or alternate, fallback, retry, queue overflow (by default) and freezes on
 healthy input. CPU is app ticks per second and PSS is a process snapshot in KiB, not system
 load. Null means unavailable. Compare like-for-like trials, not mixed mode medians. Apply
 the same reliability and performance gates as [the emulator comparison](emulator-tests.md#comparing-live-and-media3).
