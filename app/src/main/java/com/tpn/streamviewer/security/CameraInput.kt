@@ -5,6 +5,7 @@ package com.tpn.streamviewer.security
  * hyphen (the app generates UUIDs), so an id can never carry markup or quotes.
  */
 object CameraInput {
+    const val DEFAULT_PROTOCOL = "webrtc"
     private val ID = Regex("^[A-Za-z0-9_-]{1,64}$")
     private val PROTOCOLS = setOf("mse", "webrtc", "auto")
     private const val MAX_TEXT = 128

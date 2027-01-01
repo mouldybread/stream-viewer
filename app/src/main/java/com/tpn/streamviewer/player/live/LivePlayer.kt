@@ -95,6 +95,11 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
         private val queue = LiveQueue(timing)
         private val output = OutputStats(started)
         private val pumpPending = AtomicBoolean()
+        private var wakeAt = Long.MAX_VALUE
+        private val wake = Runnable {
+            wakeAt = Long.MAX_VALUE
+            guarded { pump() }
+        }
         private val inputs = ArrayDeque<Int>()
         private var decoder: MediaCodec? = null
         private var width = 0
@@ -220,7 +225,17 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
         private fun pump() {
             val device = decoder ?: return
             while (inputs.isNotEmpty()) {
-                val unit = queue.poll(SystemClock.elapsedRealtime()) ?: break
+                val now = SystemClock.elapsedRealtime()
+                val unit = queue.poll(now)
+                if (unit == null) {
+                    val delay = queue.delayMs(now) ?: break
+                    if (now + delay < wakeAt) {
+                        main.removeCallbacks(wake)
+                        wakeAt = now + delay
+                        main.postDelayed(wake, delay)
+                    }
+                    break
+                }
                 val index = inputs.removeFirst()
                 val buffer = requireNotNull(device.getInputBuffer(index))
                 buffer.clear()
@@ -264,6 +279,7 @@ internal class LivePlayer(private val view: SurfaceView) : StreamPlayer, Surface
             if (disposed) return
             disposed = true
             main.removeCallbacks(tick)
+            main.removeCallbacks(wake)
             queue.close()
             session.close()
             inputs.clear()

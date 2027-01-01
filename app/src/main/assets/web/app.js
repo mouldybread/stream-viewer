@@ -6,7 +6,6 @@
     var renderedKey = null;
     var serverUrl = '';
     var statusSeen = false;
-    var webrtcSupported = !!(window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection);
     var armedDeleteId = null;
     var deleteTimer = null;
     var clearArmed = false;
@@ -164,7 +163,7 @@
         }
         cameras.forEach(function (cam) {
             var playing = playingStream !== null && cam.streamName === playingStream;
-            listNode.appendChild(SV.buildCameraItem(document, cam, webrtcSupported, playing));
+            listNode.appendChild(SV.buildCameraItem(document, cam, playing));
         });
         applyArmedDelete();
         restoreFocus(focusKey);
@@ -238,7 +237,7 @@
         if (status.displayAttached === false) {
             now.textContent = 'Screen not open on the device';
         } else if (status.playing && status.streamName) {
-            now.textContent = status.streamName + ' (' + (status.protocol || '?') + ')';
+            now.textContent = SV.nowPlaying(status);
         } else {
             now.textContent = 'Nothing playing';
         }
@@ -752,17 +751,6 @@
     }
 
     // ---- Events ----
-
-    byId('camera-list').addEventListener('change', async function (event) {
-        var input = event.target;
-        if (!input.classList.contains('low-power-stream')) return;
-        var id = input.getAttribute('data-camera');
-        var result = await actions.setLowPowerStream(id, input.value.trim());
-        if (!result.ok) {
-            var cam = cameras.find(function (c) { return c.id === id; });
-            input.value = cam && cam.lowPowerStreamName || '';
-        }
-    });
 
     // One click handler for every button; the markup carries data-action and data-id.
     document.addEventListener('click', function (event) {

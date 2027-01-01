@@ -14,7 +14,7 @@ Set `player` in the web interface or with `POST /api/settings`. When no valid pr
 
 ## Choosing a player
 
-Low-power mode is off by default. Edit the optional stream name below a camera in the web UI. Saving the camera array accepts `lowPowerStreamName` under the same length and control-character limits as `streamName`; blank, omitted or null clears it. This refers to an existing go2rtc stream. The player resolves the first saved match by logical stream name, so duplicate names share its choice. A failed alternate falls back to the normal source on the same player before any player penalty. Both paths use the logical name for controls and status.
+Low-power mode is off by default. One switch covers all cameras. A saved mapping takes priority for compatibility. Otherwise, for `front` the player looks for an existing saved `front_sub`, then `front-sub`. It never probes unsaved names or chains suffixes. A failed alternate falls back to the normal source on the same player before any player penalty. Controls and status keep the original stream name.
 
 For buffer comparisons with a debug APK, launch the same disposable emulator activity with
 `--es debug_buffer_profile standard`, `short` or `long` before the next start. These select
@@ -56,8 +56,19 @@ the affected unit and dependents until random access. The first usable timestamp
 32-bit wrap is unwrapped, and nonpositive or excessive deltas advance by one tick. This is a
 live, low-delay path, not a B-frame presentation scheduler. Output is rendered immediately.
 
-The input queue holds at most eight complete units, 4 MiB and 500 ms, with a 2 MiB limit per unit.
-When four or more units are pending, a new random-access frame replaces that backlog.
+The first frame and normally spaced video go straight to the decoder. When a keyframe
+arrives at least 120 ms later than its timestamp interval predicts, Live spaces the
+following compressed frames by their RTP timestamps instead of releasing a whole burst
+at once. A single cancellable main-thread wakeup feeds the next due frame. This cannot
+reconstruct a missing frame or eliminate the initial stall. The reserve is capped at
+650 ms and drains by 5% of each frame interval after six seconds without another late
+keyframe. Discontinuous timestamps and arrival gaps over a second reset the clock.
+
+The input queue normally holds at most eight complete units. While future frames are
+scheduled it can hold up to 24, still limited to 4 MiB total and 2 MiB per unit.
+A frame expires 500 ms past its deadline or at over 750 ms of total age, whichever
+comes first. When four or more units are pending with no frames scheduled for the
+future, a new random-access frame replaces that backlog.
 At a limit the queue keeps the newest complete keyframe and every subsequent unit if they
 still fit all three bounds. Otherwise it drops the backlog and waits for random access.
 For depth or byte pressure without a newer queued keyframe, the RTSP reader can wait up

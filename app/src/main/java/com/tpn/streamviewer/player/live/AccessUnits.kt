@@ -10,7 +10,10 @@ internal enum class VideoCodec(val mime: String, val label: String) {
     AVC("video/avc", "h264"), HEVC("video/hevc", "h265")
 }
 
-internal data class AccessUnit(val data: ByteArray, val ptsUs: Long, val key: Boolean, val atMs: Long)
+internal data class AccessUnit(
+    val data: ByteArray, val ptsUs: Long, val key: Boolean, val atMs: Long,
+    val dueMs: Long = atMs
+)
 
 /** Unsigned RTP timestamps at 90 kHz. A new epoch or backwards jump cannot schedule a long wait. */
 internal class VideoClock {
@@ -180,6 +183,7 @@ internal class LiveQueue(private val timing: LiveTiming? = null) {
     private val space = lock.newCondition()
     private var waiting = false
     private val units = ArrayDeque<AccessUnit>()
+    private val pacer = FramePacer()
     private var bytes = 0
     private var needKey = true
     private var closed = false
@@ -193,12 +197,12 @@ internal class LiveQueue(private val timing: LiveTiming? = null) {
         if (closed) return false
         var now = unit.atMs
         // A fresh random-access point supersedes a burst already waiting for the decoder.
-        if (unit.key && unit.data.size <= MAX_BYTES && units.size >= MAX_DEPTH / 2 &&
+        if (unit.key && unit.data.size <= MAX_BYTES && units.size >= MAX_DEPTH / 2 && !scheduled(now) &&
             !exceeds(now, unit.data.size)) {
             discardPrefix(units.size)
             timing?.trim()
         }
-        if (fromReader && !unit.key && exceeds(now, unit.data.size) && age(now) <= MAX_AGE_MS &&
+        if (fromReader && !unit.key && exceeds(now, unit.data.size) && !expired(now) &&
             unit.data.size <= MAX_BYTES && !hasNewerKey()) {
             val start = System.nanoTime()
             var left = TimeUnit.MILLISECONDS.toNanos(READER_WAIT_MS)
@@ -222,17 +226,23 @@ internal class LiveQueue(private val timing: LiveTiming? = null) {
             return false
         }
         needKey = false
-        units.addLast(unit)
+        val due = pacer.deadline(unit)
+        units.addLast(if (due == unit.atMs) unit else unit.copy(dueMs = due))
         bytes += unit.data.size
         return true
     }
 
     fun poll(now: Long): AccessUnit? = lock.withLock {
-        if (age(now) > MAX_AGE_MS) recover(now, 0, false)
+        if (expired(now)) recover(now, 0, false)
+        if ((units.peekFirst()?.dueMs ?: now) > now) return null
         if (waiting) space.signal()
         val unit = units.pollFirst() ?: return null
         bytes -= unit.data.size
         return unit
+    }
+
+    fun delayMs(now: Long): Long? = lock.withLock {
+        units.peekFirst()?.let { (it.dueMs - now).coerceAtLeast(0) }
     }
 
     fun stats(now: Long) = lock.withLock { Stats(units.size, bytes, age(now), dropped, overflows) }
@@ -245,8 +255,19 @@ internal class LiveQueue(private val timing: LiveTiming? = null) {
     }
 
     private fun age(now: Long) = units.peekFirst()?.let { (now - it.atMs).coerceAtLeast(0) } ?: 0L
-    private fun exceeds(now: Long, incoming: Int) =
-        (incoming > 0 && units.size >= MAX_DEPTH) || bytes.toLong() + incoming > MAX_BYTES || age(now) > MAX_AGE_MS
+    private fun scheduled(now: Long) = (units.peekLast()?.dueMs ?: now) > now
+    private fun expired(now: Long): Boolean {
+        val first = units.peekFirst() ?: return false
+        return now - first.dueMs > MAX_AGE_MS || age(now) > FramePacer.MAX_LEAD_MS + 100
+    }
+
+    private fun depthLimit(now: Long) = if (scheduled(now)) MAX_PACED_DEPTH else MAX_DEPTH
+
+    private fun exceeds(now: Long, incoming: Int): Boolean {
+        // Future frames are an intentional jitter reserve, not decoder backpressure.
+        return (incoming > 0 && units.size >= depthLimit(now)) ||
+            bytes.toLong() + incoming > MAX_BYTES || expired(now)
+    }
 
     private fun hasNewerKey() = units.size > 1 && units.indexOfLast { it.key } > 0
 
@@ -256,7 +277,7 @@ internal class LiveQueue(private val timing: LiveTiming? = null) {
     }
 
     private fun recover(now: Long, incoming: Int, incomingKey: Boolean) {
-        timing?.overflow(units.size, age(now), bytes, incoming)
+        timing?.overflow(units.size, age(now), bytes, incoming, depthLimit(now), expired(now))
         overflows++
         // Keep the newest complete decodable suffix, never splice across a missing reference.
         if (!incomingKey) {
@@ -277,6 +298,7 @@ internal class LiveQueue(private val timing: LiveTiming? = null) {
     companion object {
         private const val READER_WAIT_MS = 12L
         const val MAX_DEPTH = 8
+        const val MAX_PACED_DEPTH = 24
         const val MAX_BYTES = 4 * 1024 * 1024
         const val MAX_AGE_MS = 500L
     }

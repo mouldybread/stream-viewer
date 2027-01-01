@@ -51,7 +51,7 @@ Every control is a button, link or form field, so Tab and the D-pad reach it. `:
 
 ## Playback section
 
-The selector lists Live RTSP (default), Media3 and WebView. It displays the device's configured `player`, not the temporary fallback in `playback.player`. Changes to the player and low-power mode are saved with `POST /api/settings` and apply to the next camera that starts. Low-power mode tries the camera's optional sub-stream (see `playback.md`). The page also shows the active player, transport, codec, size, frame rate, dropped frames, live-edge lag and reconnects from `/api/status`. A dash means the value is unknown.
+The selector lists Live RTSP (default), Media3 and WebView. It displays the device's configured `player`, not the temporary fallback in `playback.player`. Changes to the player and low-power mode are saved with `POST /api/settings` and apply to the next camera that starts. The global low-power switch uses saved substreams (see `playback.md`). Now playing reads the actual player and transport, never the configured WebView protocol. The page also shows the active player, transport, codec, size, frame rate, dropped frames, live-edge lag and reconnects from `/api/status`. A dash means the value is unknown.
 
 ## Tests
 

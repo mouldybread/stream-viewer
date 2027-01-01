@@ -204,6 +204,6 @@ internal class DiscoveryHandlers(
 
     private companion object {
         /** The protocol of a camera that is added without one. */
-        const val DEFAULT_PROTOCOL = "webrtc"
+        const val DEFAULT_PROTOCOL = CameraInput.DEFAULT_PROTOCOL
     }
 }

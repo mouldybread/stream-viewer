@@ -75,7 +75,7 @@ Notes:
 
 | Service | Arguments | What it does |
 |---|---|---|
-| `play_stream` | `stream_name` (a saved camera), `protocol` (optional, default `mse`) | Plays the camera with the go2rtc server saved in the app. Refused when no go2rtc address is saved or the name is not a saved camera |
+| `play_stream` | `stream_name` (a saved camera), `protocol` (optional, default `webrtc`) | Plays the camera with the go2rtc server saved in the app. Refused when no go2rtc address is saved or the name is not a saved camera |
 | `start_tour` | `duration` (optional, 5 to 3600 seconds; 0 or left out uses the Tour interval) | Starts the tour |
 
 A refused call does nothing and is logged by service name only.

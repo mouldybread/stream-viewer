@@ -29,7 +29,7 @@ internal class StreamHandlers(
         val json = JsonBody.parseObject(extractPostData(session))
         val rawUrl = JsonBody.requireString(json, "go2rtcUrl")
         val streamName = JsonBody.requireString(json, "streamName")
-        val protocol = JsonBody.optString(json, "protocol", "mse")
+        val protocol = JsonBody.optString(json, "protocol", CameraInput.DEFAULT_PROTOCOL)
 
         val go2rtcUrl = when (val check = urlPolicy.check(rawUrl)) {
             is UrlCheck.Ok -> check.url

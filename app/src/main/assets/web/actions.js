@@ -80,6 +80,7 @@
                 if (!statusResponse.ok) return false;
                 var status = await statusResponse.json();
                 if (!status || !status.playing || status.tourActive) return false;
+                if (status.playback && (status.playback.player === 'live' || status.playback.player === 'media3')) return false;
                 if (status.streamName !== streamName || status.protocol === protocol) return false;
                 var played = await postJson('/api/config', {
                     go2rtcUrl: url,
@@ -162,22 +163,6 @@
                         return { ok: false };
                     }
                     env.report('\u2713 Order updated', 'success');
-                    return { ok: true };
-                });
-            },
-
-            setLowPowerStream: function (id, name) {
-                return run(async function () {
-                    requireId(id);
-                    if (name && SV.validateCameraFields('Camera', name)) throw new Error('Invalid low-power stream name');
-                    await saveWhole(function (list) {
-                        var found = list.find(function (c) { return c.id === id; });
-                        if (!found) throw new Error('Camera no longer exists');
-                        if (name) found.lowPowerStreamName = name;
-                        else delete found.lowPowerStreamName;
-                        return list;
-                    });
-                    env.report('Low-power stream ' + (name ? 'saved' : 'cleared') + ' for the next start', 'success');
                     return { ok: true };
                 });
             },

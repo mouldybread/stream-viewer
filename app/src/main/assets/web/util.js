@@ -65,15 +65,20 @@
         });
     }
 
-    function protocolsFor(webrtcSupported) {
-        return webrtcSupported ? ['mse', 'webrtc'] : ['mse'];
+    function nowPlaying(status) {
+        var p = status.playback || {};
+        var label = p.player === 'live' ? 'Live RTSP' : p.player === 'media3' ? 'Media3 RTSP' : '';
+        if (p.player === 'webview') {
+            label = p.transport === 'webrtc' ? 'WebRTC' : p.transport === 'mse' ? 'MSE' : 'WebView';
+        }
+        return status.streamName + (label ? ' (' + label + ')' : '');
     }
 
     // The same cameras in the same order and state give the same key, so an unchanged list is
     // recognised and the page is not redrawn.
     function cameraKey(list) {
         return JSON.stringify(sortCameras(Array.isArray(list) ? list : []).map(function (c) {
-            return [c.id, c.name, c.streamName, !!c.enabled, c.protocol, c.order, c.lowPowerStreamName];
+            return [c.id, c.name, c.streamName, !!c.enabled, c.protocol, c.order];
         }));
     }
 
@@ -192,7 +197,7 @@
     // The row is not draggable itself: the handle at its left edge is how a camera is moved.
     // `playing` is true when this camera is on the screen and playing: its play button then
     // becomes a pause button.
-    function buildCameraItem(doc, cam, webrtcSupported, playing) {
+    function buildCameraItem(doc, cam, playing) {
         var item = make(doc, 'li', 'camera-item' + (cam.enabled ? '' : ' disabled'));
         var id = String(cam.id);
         item.setAttribute('data-id', id);
@@ -201,22 +206,17 @@
         main.appendChild(actionButton(doc, 'drag-handle', '\u22EE\u22EE', 'drag', id, HANDLE_DESCRIPTION));
         var info = make(doc, 'div', 'camera-info');
         info.appendChild(make(doc, 'h3', '', cam.name));
-        var sub = make(doc, 'input', 'low-power-stream');
-        sub.setAttribute('type', 'text');
-        sub.setAttribute('maxlength', '128');
-        sub.setAttribute('autocomplete', 'off');
-        sub.setAttribute('placeholder', 'Low-power stream (optional)');
-        sub.setAttribute('aria-label', 'Low-power stream for ' + cam.name);
-        sub.setAttribute('data-camera', id);
-        sub.value = cam.lowPowerStreamName || '';
-        info.appendChild(sub);
         main.appendChild(info);
         item.appendChild(main);
 
         var controls = make(doc, 'div', 'camera-controls');
         var selector = make(doc, 'div', 'protocol-selector');
-        protocolsFor(webrtcSupported).forEach(function (protocol) {
-            var button = make(doc, 'button', cam.protocol === protocol ? 'active' : '', PROTOCOL_LABELS[protocol]);
+        selector.setAttribute('role', 'group');
+        selector.setAttribute('aria-label', 'WebView protocol for ' + cam.name);
+        // The TV plays the stream, not the browser used to configure it.
+        ['webrtc', 'mse'].forEach(function (protocol) {
+            var button = make(doc, 'button', (cam.protocol || 'webrtc') === protocol ? 'active' : '', PROTOCOL_LABELS[protocol]);
+            button.setAttribute('title', 'WebView protocol: ' + PROTOCOL_LABELS[protocol]);
             button.setAttribute('data-action', 'protocol');
             button.setAttribute('data-id', id);
             button.setAttribute('data-protocol', protocol);
@@ -244,8 +244,8 @@
         validateCameraFields: validateCameraFields,
         parseErrorMessage: parseErrorMessage,
         sortCameras: sortCameras,
-        protocolsFor: protocolsFor,
         cameraKey: cameraKey,
+        nowPlaying: nowPlaying,
         moveCamera: moveCamera,
         formatPlayback: formatPlayback,
         formatTime: formatTime,

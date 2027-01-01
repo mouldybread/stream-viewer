@@ -6,6 +6,7 @@ import com.tpn.streamviewer.esphome.protocol.ListEntitiesServicesResponse
 import com.tpn.streamviewer.esphome.protocol.ServiceArgType
 import com.tpn.streamviewer.esphome.protocol.ServiceArgument
 import com.tpn.streamviewer.esphome.protocol.SupportsResponseType
+import com.tpn.streamviewer.security.CameraInput
 
 /**
  * A service Home Assistant can call (CP4 of #42). Its key is the same kind of hash as an entity
@@ -37,7 +38,7 @@ object HomeServices {
     const val START_TOUR = "start_tour"
 
     /** The protocol play_stream uses when none is given, the same default as POST /api/config. */
-    const val DEFAULT_PROTOCOL = "mse"
+    const val DEFAULT_PROTOCOL = CameraInput.DEFAULT_PROTOCOL
 
     fun build(backend: HomeBackend): List<UserService> = listOf(
         UserService(

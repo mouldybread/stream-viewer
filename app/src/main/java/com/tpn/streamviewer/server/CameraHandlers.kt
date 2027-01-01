@@ -70,7 +70,7 @@ internal class CameraHandlers(
                 val id = JsonBody.optString(obj, "id", UUID.randomUUID().toString())
                 val name = JsonBody.requireString(obj, "name")
                 val streamName = JsonBody.requireString(obj, "streamName")
-                val protocol = JsonBody.optString(obj, "protocol", "mse")
+                val protocol = JsonBody.optString(obj, "protocol", CameraInput.DEFAULT_PROTOCOL)
                 val sub = JsonBody.optString(obj, "lowPowerStreamName", "").ifBlank { null }
                 if (sub != null && !CameraInput.isValidStreamName(sub)) throw BadRequest("Invalid low-power stream name")
 

@@ -187,7 +187,7 @@ expect "a signed-out cookie is refused" 401 "$(http -b "$WORK/jar.old" "$BASE/ap
 expect "no token on a fresh install" 200 "$(http "${AUTH[@]}" "$BASE/api/token")"
 body_has "the token route says none exists" '"exists": *false'
 expect "a bearer token before one exists" 401 "$(http -H "Authorization: Bearer $(printf 'f%.0s' $(seq 64))" "$BASE/api/cameras")"
-expect "make a token" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/token/regenerate")"
+expect "generate a token" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/token/regenerate")"
 TOKEN=$(grep -Eo '"token": *"[0-9a-f]{64}"' "$WORK/body" | grep -Eo '[0-9a-f]{64}' || true)
 if [ -n "$TOKEN" ]; then pass "the new token is 64 hex characters"; else fail "no token in the answer"; fi
 echo "::add-mask::$TOKEN"
@@ -203,6 +203,7 @@ CAMERAS='[{"name":"SmokeOne","streamName":"smoke1"},{"name":"SmokeTwo","streamNa
 expect "save two cameras" 200 "$(http "${AUTH[@]}" -X POST "${JSON[@]}" -d "$CAMERAS" "$BASE/api/cameras")"
 expect "read the cameras" 200 "$(http "${AUTH[@]}" "$BASE/api/cameras")"
 body_has "both cameras are listed" 'SmokeOne.*SmokeTwo|SmokeTwo.*SmokeOne'
+body_has "omitted protocols default to WebRTC" '"protocol": *"webrtc"'
 expect "camera names" 200 "$(http "${AUTH[@]}" "$BASE/api/camera-names")"
 body_has "camera names are listed" 'SmokeOne'
 expect "a camera id with a quote is refused" 400 "$(http "${AUTH[@]}" -X POST "$BASE/api/camera/a%22b/toggle")"

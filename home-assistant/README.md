@@ -34,7 +34,7 @@ Stream Viewer runs its web server in a background service with a notification, s
 
 ### API token
 
-Home Assistant signs in with an API token. Open the Stream Viewer web page (`http://<DEVICE_IP>:9090`, signed in with the 6-digit access code shown on the TV), go to **API Token** and press **Make token**. The token is shown once; copy it then. It goes in the `Authorization` header as `Bearer <token>`.
+Home Assistant signs in with an API token. Open the Stream Viewer web page (`http://<DEVICE_IP>:9090`, signed in with the 6-digit access code shown on the TV), go to **API Token** and press **Generate token**. The token is shown once; copy it then. It goes in the `Authorization` header as `Bearer <token>`.
 
 Put it in `secrets.yaml` so it is not written into every example:
 
@@ -68,7 +68,7 @@ rest_command:
     headers:
       Authorization: !secret stream_viewer_api_token
     payload: >
-      {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ camera }}", "protocol": "{{ protocol | default('mse') }}"}
+      {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ camera }}", "protocol": "{{ protocol | default('webrtc') }}"}
 # Launch app with intent (requires display launcher app, which has its own access code)
 # The device address comes from the device_ip field, so each call can target another device
   launch_app_with_intent:
@@ -87,7 +87,7 @@ rest_command:
     headers:
       Authorization: !secret stream_viewer_api_token
     payload: >
-      {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ state_attr('sensor.stream_viewer_status', 'defaultStream') }}", "protocol": "mse"}
+      {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ state_attr('sensor.stream_viewer_status', 'defaultStream') }}", "protocol": "webrtc"}
 # Stop the stream: ends a tour and playback, and the TV returns to the idle screen
   stream_viewer_stop:
     url: "http://<DEVICE_IP>:9090/api/stop"
@@ -255,8 +255,8 @@ stream_viewer_play_camera:
       example: "FRONTDOOR"
     protocol:
       description: "Protocol (mse, webrtc, auto)"
-      example: "mse"
-      default: "mse"
+      example: "webrtc"
+      default: "webrtc"
   sequence:
     - service: rest_command.stream_viewer_play
       data:

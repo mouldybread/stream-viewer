@@ -89,7 +89,7 @@
         </div>
         <div class="hint" id="player-note"></div>
         <dl class="metrics hidden" id="metrics"></dl>
-        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>Changes apply on the next start. Live and Media3 use go2rtc RTSP port 8554. Live falls back to Media3, then WebView. Low-power mode uses each camera's optional stream name.</div>
+        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>Live and Media3 use RTSP. WebRTC and MSE apply only to WebView. Low-power mode uses a saved substream when available. Changes apply on the next start.</div>
     </div>
 
     <div class="section" id="esphome-section">
@@ -140,7 +140,7 @@
             <div class="hint hidden" id="token-hint">Shown only once. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A new access code on the TV removes it.</div>
         </div>
         <div class="button-row">
-            <button type="button" id="token-make">Make token</button>
+            <button type="button" id="token-make">Generate token</button>
             <button type="button" id="token-copy" class="secondary hidden"><span class="icon icon-copy" aria-hidden="true"></span>Copy token</button>
             <button type="button" id="token-hide" class="secondary hidden"><span class="icon icon-eye-off" aria-hidden="true"></span>Hide</button>
             <button type="button" id="token-revoke" class="danger">Remove token</button>
@@ -179,7 +179,7 @@
             <div class="hint">Leave empty to use a stream go2rtc already has. With a source URL, go2rtc creates the stream under the stream name above. The URL is sent to go2rtc and is not kept on this device.</div>
         </div>
         <div class="form-group">
-            <label for="new-camera-protocol">Protocol</label>
+            <label for="new-camera-protocol">WebView protocol</label>
             <select id="new-camera-protocol">
                 <option value="webrtc" selected>WebRTC (Default)</option>
                 <option value="mse">MSE</option>
