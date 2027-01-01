@@ -2,7 +2,7 @@
 
 The server listens on port 9090 of the device: `http://<DEVICE_IP>:9090`. Use the device's IP address, not a hostname; requests with another `Host` header are refused with 403. The port never changes: if 9090 is busy the app keeps retrying it.
 
-The server runs in a background service with a notification, so it answers when the Stream Viewer screen is closed and after a reboot. Commands that need the screen (play, tour) are kept until it opens, see 202 below.
+The server runs in a background service with a notification, so it answers when the Stream Viewer screen is closed, after a reboot and after an update. Commands that need the screen (play, tour) are kept until it opens, see 202 below.
 
 ## Endpoints
 
@@ -416,7 +416,7 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - Field types are checked. `POST /api/tour/start` rejects a `duration` outside 1 to 3600 instead of clamping it, and `POST /api/default` needs the `streamName` field.
 - `protocol` accepts only `mse`, `webrtc` and `auto`.
 - `GET /api/camera-names` replaces commas inside names with spaces.
-- The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
+- The server runs in a foreground service with a notification, starts after a reboot or an update, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
 - `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. Live replaces Media3 as the default. Send `{"player":"media3"}` to start with Media3 or `{"player":"webview"}` for WebView. A player that was saved earlier is kept.
 - New cameras from `POST /api/add-stream`, `POST /api/scan-cameras` and the web page's Discover Cameras use `webrtc` unless a protocol is given.
 - The API token is new: `Authorization: Bearer <token>`, with `GET /api/token`, `POST /api/token/regenerate` and `POST /api/token/revoke`. It is optional; `X-Access-Code` and the session cookie work as before. **New code** on the TV now also removes the token.

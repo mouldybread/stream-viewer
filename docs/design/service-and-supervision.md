@@ -38,9 +38,11 @@ A failed attempt schedules one retry after 5, 10, 20, 40 and then 80 seconds, at
 
 The server is always on 9090. The old fallback to 9999, 8000 and other ports is gone, because Home Assistant could not find a server that moved. A busy port is retried with the backoff above, and the notification says so. The ESPHome server is different: it tries 6055 first and then the next ports up to 6074, because it is a second, optional server that another app on the device may also want (see `docs/design/esphome.md`).
 
-## Boot
+## Boot and update
 
-`BootReceiver` starts the service on `BOOT_COMPLETED`. It does not open the screen. The service type is `specialUse` with a property that describes the local control server; the app is installed by sideloading, not through a store, so no store review applies to it.
+`BootReceiver` starts the service on `BOOT_COMPLETED` and on `MY_PACKAGE_REPLACED`, so the web server and ESPHome API come back after a reboot and after the app is updated. Android does not restart an updated app's service by itself, and both broadcasts are exempt from the Android 12 limit on starting a foreground service from the background. It does not open the screen.
+
+`ServiceWatchdog` sets an alarm that starts the service again after a process kill. It is only set below Android 12, where a restarted service can be stopped again at once as idle. From Android 12 the alarm is not allowed to start a foreground service, so it is not set there and any earlier alarm is cancelled; `START_STICKY`, boot and update start the service instead. The service type is `specialUse` with a property that describes the local control server; the app is installed by sideloading, not through a store, so no store review applies to it.
 
 ## Notification
 
