@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""Explicit-device, bench-APK-only playback measurements. No fixture or install management."""
+import argparse
+import fcntl
+import http.client
+import ipaddress
+import json
+import os
+import re
+import secrets
+import signal
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+PACKAGE = "com.tpn.streamviewer.bench"
+ACTIVITY = PACKAGE + "/com.tpn.streamviewer.MainActivity"
+HOST = "127.0.0.1:19090"
+HARDWARE = Path(__file__).resolve().parents[2] / "build" / "hardware"
+MODES = ("smoke", "sweep", "switch", "cold", "steady", "rapid", "resume", "offline",
+         "fallback", "low-power", "continuous", "tour", "suite")
+# Per player: two warm switches and ten rapid commands per respective cycle.
+SUITE = (("cold", 30, 3), ("switch", 50, 3), ("steady", 1, 1800), ("tour", 1, 1800),
+         ("low-power", 1, 900), ("rapid", 50, 3), ("resume", 50, 3), ("offline", 20, 3),
+         ("continuous", 1, 43200), ("tour", 1, 43200))
+METRICS = ("firstFrameMs", "firstMotionMs", "maxFrameGapMs", "totalFrames", "fps",
+           "width", "height", "droppedFrames", "reconnects", "queueOverflows", "bufferedMs",
+           "queueBytes", "queueAgeMs", "queueDepth")
+clock = time.monotonic
+
+
+class Failure(Exception):
+    """Only constant, non-identifying reason codes may cross the reporting boundary."""
+
+
+def check(condition, code):
+    if not condition:
+        raise Failure(code)
+
+
+def config(path):
+    if path is None:
+        return "http://127.0.0.1:1984", ["cam1", "cam2"], "cam2"
+    try:
+        data = json.loads(sys.stdin.read(65536) if path == "-" else Path(path).read_text())
+        url, streams = data["go2rtcUrl"], data["streams"]
+        parsed = urlsplit(url)
+        ip = ipaddress.ip_address(parsed.hostname)
+        check(parsed.scheme in ("http", "https") and parsed.username is None and
+              parsed.path in ("", "/") and not parsed.query and not parsed.fragment and
+              (parsed.port is None or parsed.port > 0), "invalid-origin")
+        check(ip.is_loopback or any(ip in ipaddress.ip_network(net) for net in
+              ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")), "not-private")
+        check(isinstance(streams, list) and 0 < len(streams) <= 100 and
+              len(set(streams)) == len(streams), "invalid-stream-list")
+        alternate = data.get("lowPowerStreamName")
+        for name in streams + ([] if alternate is None else [alternate]):
+            check(isinstance(name, str) and name.strip() == name and 0 < len(name) <= 256
+                  and name.isprintable() and "://" not in name, "invalid-stream")
+        check(alternate != streams[0], "alternate-is-main")
+        return url, streams, alternate
+    except (KeyError, ValueError, OSError, TypeError, AttributeError):
+        raise Failure("invalid-config") from None
+
+
+def until(seconds, predicate, reason, interval=0.5):
+    deadline = clock() + seconds
+    while clock() < deadline:
+        value = predicate()
+        if value:
+            return value
+        time.sleep(interval)
+    raise Failure(reason)
+
+
+class Bench:
+    def __init__(self, serial, profile):
+        check(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", serial or ""), "explicit-serial-required")
+        self.serial, self.profile = serial, profile
+        self.port = self.code = self.pid = None
+        self.started = False
+
+    def adb(self, *args):
+        try:
+            proc = subprocess.run(["adb", "-s", self.serial, *args], stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=12)
+            check(proc.returncode == 0, "adb-failed")
+            return proc.stdout.decode(errors="replace").strip()
+        except (subprocess.TimeoutExpired, OSError):
+            raise Failure("adb-unavailable") from None
+
+    def shell(self, *args):
+        return self.adb("shell", *args)
+
+    def connect(self):
+        check(self.adb("get-serialno") == self.serial, "serial-mismatch")
+        check(self.shell("pm", "path", PACKAGE).startswith("package:"), "bench-not-installed")
+        check(self.shell("run-as", PACKAGE, "id", "-u").isdigit(), "bench-not-debuggable")
+        port = self.adb("forward", "tcp:0", "tcp:19090")
+        check(port.isdigit() and 0 < int(port) <= 65535, "invalid-forward")
+        self.port = int(port)
+        self.launch()
+
+    def api(self, path, body=None):
+        headers = {"Host": HOST, "Content-Type": "application/json"}
+        if path != "health":
+            check(self.code is not None, "unauthenticated")
+            headers["X-Access-Code"] = self.code
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            payload = json.dumps(body).encode() if body is not None else None
+            conn.request("POST" if payload else "GET", "/api/" + path, payload, headers)
+            response = conn.getresponse()
+            check(response.status == 200, "http-" + str(response.status))
+            return json.loads(response.read(262144))
+        except (ValueError, OSError, http.client.HTTPException):
+            raise Failure("http-unavailable") from None
+        finally:
+            conn.close()
+
+    def launch(self):
+        self.code = None
+        self.shell("am", "start", "-n", ACTIVITY, "--es", "debug_buffer_profile", self.profile)
+        self.started = True
+
+        def healthy():
+            try:
+                response = self.api("health")
+            except Failure as error:
+                if str(error) == "http-unavailable":
+                    return False
+                raise
+            check(response.get("benchPackage") == PACKAGE, "not-bench-service")
+            return True
+
+        until(40, healthy, "bench-start-timeout")
+        # Only the debuggable, independently installed bench package; never print the XML.
+        xml = self.shell("run-as", PACKAGE, "cat", "shared_prefs/remote_access.xml")
+        match = re.search(r'name="access_code">([0-9]{6})<', xml)
+        check(match, "bench-not-ready")
+        self.code = match.group(1)
+        until(25, lambda: self.api("status").get("benchForeground"), "not-foreground")
+        self.pid = self.shell("pidof", PACKAGE)
+        check(self.pid.isdigit(), "invalid-process")
+
+    def stop(self):
+        self.api("stop", {})
+
+        def idle():
+            s = self.api("status")
+            return not s["playing"] and not s["tourActive"] and s["playback"]["player"] is None
+
+        until(15, idle, "stop-timeout")
+        check(self.shell("pidof", PACKAGE) == self.pid, "process-changed")
+
+    def close(self):
+        try:
+            if self.code:
+                self.stop()
+        finally:
+            try:
+                if self.started:
+                    self.shell("am", "force-stop", PACKAGE)
+            finally:
+                if self.port:
+                    self.adb("forward", "--remove", "tcp:" + str(self.port))
+
+    def cpu(self):
+        try:
+            fields = self.shell("run-as", PACKAGE, "cat", "/proc/" + self.pid + "/stat").rsplit(")", 1)[1].split()
+            return int(fields[11]) + int(fields[12])
+        except (Failure, IndexError, ValueError):
+            return None
+
+    def pss(self):
+        try:
+            raw = self.shell("dumpsys", "meminfo", self.pid)
+            result = re.search(r"(?:TOTAL PSS:|^\s*TOTAL)\s+(\d+)", raw, re.M)
+            return int(result.group(1)) if result else None
+        except Failure:
+            return None
+
+
+def metrics(p):
+    fields = {key: p[key] for key in METRICS if type(p.get(key)) in (int, float)}
+    fields["codec"] = p.get("codec") if p.get("codec") in ("h264", "h265", "av1", "vp9") else None
+    decoder = p.get("decoder") or ""
+    fields["decoder"] = decoder if re.fullmatch(r"(?:OMX|c2)\.[\w.\-]{1,120}", decoder, re.I) else None
+    return fields
+
+
+def moving(status, player, stream, old=None, alternate=False):
+    """Ignore acknowledgements for an earlier start; never count a fallback as success."""
+    p = status["playback"]
+    check(status["player"] == player, "preference-changed")
+    check(status.get("benchForeground"), "background")
+    if status["streamName"] != stream or (old is not None and status.get("benchSession") == old):
+        return False
+    if status["playing"] and p["player"] == "webview":
+        raise Failure("unexpected-webview")
+    if not status.get("benchSession"):
+        return False
+    check(p["player"] == player, "unexpected-fallback")
+    check(status.get("benchAlternate") is alternate, "wrong-source")
+    check(p["reconnects"] == 0 and p.get("queueOverflows") in (None, 0), "retry-or-overflow")
+    check((p.get("maxFrameGapMs") or 0) < 5000, "freeze")
+    return status if (status["playing"] and p["firstMotionMs"] is not None and
+                      (p["totalFrames"] or 0) >= 2) else False
+
+
+class Suite:
+    def __init__(self, bench, options, emit):
+        self.device, self.options, self.emit = bench, options, emit
+        self.url, self.names, self.alt = config(options.config)
+        self.round = self.errors = 0
+        self.latest = {}
+        self.rows = []
+
+    def setup(self):
+        self.device.stop()
+        self.device.api("burn-in/toggle", {"enabled": False})
+        cameras = [{"name": "Test" + str(i + 1), "streamName": name} for i, name in enumerate(self.names)]
+        if self.alt:
+            cameras[0]["lowPowerStreamName"] = self.alt
+        self.device.api("cameras", cameras)
+
+    def select(self, player, low=False):
+        self.device.api("settings", {"player": player, "lowPower": low})
+        s = self.device.api("status")
+        check(s["player"] == player and s["lowPower"] is low, "settings-not-applied")
+
+    def play(self, name):
+        self.device.api("config", {"streamName": name, "go2rtcUrl": self.url})
+
+    def status(self):
+        check(not self.options.stop_file.exists(), "stop-requested")
+        s = self.device.api("status")
+        self.latest = metrics(s["playback"])
+        return s
+
+    def trial(self, player, index, duration, action="play"):
+        name = self.names[index]
+        old = self.status().get("benchSession")
+        started = clock()
+        if action == "resume":
+            self.device.shell("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+            def paused():
+                s = self.status()
+                return s.get("benchForeground") is False and not s.get("benchSession")
+            until(15, paused, "pause-timeout")
+            started = clock()
+            self.device.shell("am", "start", "-n", ACTIVITY)
+            until(20, lambda: self.status().get("benchForeground"), "resume-timeout")
+        elif action == "rapid":
+            for i in range(1, 10):
+                self.play(self.names[i % 2])
+                time.sleep(0.12)
+            old = self.status().get("benchSession")
+            started = clock()
+            self.play(name)
+        elif action == "cold":
+            self.device.shell("am", "force-stop", PACKAGE)
+            started = clock()
+            self.device.launch()
+            old = None
+            self.select(player)
+            self.play(name)
+        else:
+            self.play(name)
+        low = action == "alternate"
+        initial = until(40, lambda: moving(self.status(), player, name, old, low), "no-motion")
+        observed = round((clock() - started) * 1000)
+        token = initial["benchSession"]
+        first = last = initial["playback"]["totalFrames"]
+        cpu = self.device.cpu()
+        begin = progress = heartbeat = clock()
+        while clock() - begin < duration + 20:
+            time.sleep(1)
+            s = self.status()
+            check(moving(s, player, name, alternate=low) and s["benchSession"] == token, "session-replaced")
+            p = s["playback"]
+            count = p["totalFrames"]
+            now = clock()
+            check(count >= last and p["firstMotionMs"] == initial["playback"]["firstMotionMs"], "counter-reset")
+            if count > last:
+                progress, last = now, count
+            check(now - progress < 5, "stale-output")
+            if now - begin >= duration and last > first and progress == now:
+                break
+            if now - heartbeat >= 30:
+                check(self.device.shell("pidof", PACKAGE) == self.device.pid, "process-changed")
+                self.emit("heartbeat", player=player, stream=index + 1, **metrics(p),
+                          pssKiB=self.device.pss(), seconds=round(now - begin, 1))
+                heartbeat = now
+        else:
+            raise Failure("progress-timeout")
+        end_cpu = self.device.cpu()
+        seconds = now - begin
+        rate = None if cpu is None or end_cpu is None else round((end_cpu - cpu) / seconds, 3)
+        check(self.device.shell("pidof", PACKAGE) == self.device.pid, "process-changed")
+        row = dict(player=player, stream=index + 1, round=self.round, action=action,
+                   observedMs=observed, seconds=round(seconds, 2), outputPerSecond=round((last - first) / seconds, 2),
+                   cpuTicksPerSecond=rate, pssKiB=self.device.pss(), **metrics(p))
+        self.rows.append(row)
+        self.emit("trial", **row)
+
+    def offline(self, player):
+        missing = "missing-" + secrets.token_hex(8)
+        self.play(missing)
+        def failed():
+            s = self.status()
+            check(s["player"] == player, "preference-changed")
+            p = s["playback"]
+            return (s["streamName"] == missing and s["playing"] and
+                    p["player"] == ("media3" if player == "live" else "webview"))
+        until(90, failed, "missing-fallback")
+        self.emit("fallback", player=player, round=self.round)
+        self.device.stop()
+
+    def run(self):
+        self.setup()
+        opt = self.options
+        players = ["media3", "live"] if opt.player == "both" else [opt.player]
+        mode = opt.mode
+        cycles = opt.cycles or {"switch": 10, "cold": 3, "resume": 50, "offline": 20, "rapid": 5}.get(mode, 1)
+        seconds = opt.seconds or {"sweep": 10, "steady": 120, "continuous": 43200, "tour": 43200}.get(mode, 3)
+        if mode in ("switch", "rapid", "tour"):
+            check(len(self.names) >= 2, "need-two-streams")
+        if mode == "sweep":
+            seconds = max(10, seconds)
+        for r in range(cycles):
+            self.round = r + 1
+            for player in (players if r % 2 == 0 else players[::-1]):
+                self.device.stop()
+                self.select(player)
+                indexes = range(len(self.names)) if mode == "sweep" else [0]
+                for index in indexes:
+                    check(not opt.stop_file.exists(), "stop-requested")
+                    self.latest = {}
+                    self.emit("begin", player=player, stream=index + 1, round=self.round)
+                    try:
+                        if mode in ("offline", "fallback"):
+                            self.trial(player, 0, 2, "before-loss")
+                            self.offline(player)
+                        if mode == "low-power":
+                            check(self.alt, "no-alternate")
+                            self.select(player, True)
+                        action = {"cold": "cold", "low-power": "alternate"}.get(mode, "play")
+                        self.trial(player, index, 3 if mode == "tour" else seconds, action)
+                        if mode == "switch":
+                            self.trial(player, 1, seconds, "switch")
+                            self.trial(player, 0, seconds, "switch")
+                        elif mode in ("rapid", "resume"):
+                            self.trial(player, 0, seconds, mode)
+                        elif mode == "tour":
+                            self.tour(player, seconds)
+                    except Failure as error:
+                        self.errors += 1
+                        self.emit("error", player=player, stream=index + 1, round=self.round,
+                                  reason=str(error), **self.latest)
+                        if mode != "sweep" or str(error) in ("stop-requested", "process-changed",
+                                                             "adb-failed", "adb-unavailable"):
+                            raise
+                    finally:
+                        self.device.stop()
+        self.emit("summary", **summarize(self.rows), failures=self.errors)
+        check(not self.errors, "incomplete-sweep")
+
+    def tour(self, player, seconds):
+        self.device.stop()
+        self.device.api("tour/start", {"duration": 20})
+        def initial():
+            s = self.status()
+            return s["tourActive"] and s["streamName"] == self.names[0] and s.get("benchSession")
+        until(12, initial, "tour-start-timeout")
+        begin = switched = progress = heartbeat = clock()
+        cpu = self.device.cpu()
+        index, token, last, visits = -1, None, 0, 0
+        while clock() - begin < seconds or visits < 2:
+            time.sleep(1)
+            s = self.status()
+            now = clock()
+            check(s["tourActive"] and now - switched < 30, "tour-stalled")
+            if index < 0 or s["streamName"] != self.names[index]:
+                check(index < 0 or last > 1, "tour-no-motion")
+                index = (index + 1) % len(self.names)
+                check(s["streamName"] == self.names[index], "tour-order")
+                switched = progress = now
+                last = 0
+            if not moving(s, player, self.names[index]):
+                check(now - switched < 12 and not last, "tour-no-motion")
+                continue
+            if not last:
+                check(s["benchSession"] != token, "unchanged-session")
+                token, visits = s["benchSession"], visits + 1
+                self.emit("visit", player=player, stream=index + 1, visit=visits, **self.latest)
+            count = s["playback"]["totalFrames"]
+            check(s["benchSession"] == token and count >= last, "tour-restarted")
+            if count > last:
+                progress, last = now, count
+            check(now - progress < 5, "tour-stale-output")
+            if now - heartbeat >= 30:
+                check(self.device.shell("pidof", PACKAGE) == self.device.pid, "process-changed")
+                current = self.device.cpu()
+                rate = None if cpu is None or current is None else round((current - cpu) / (now - heartbeat), 3)
+                self.emit("heartbeat", player=player, stream=index + 1, seconds=round(now - begin),
+                          cpuTicksPerSecond=rate, pssKiB=self.device.pss(), **self.latest)
+                heartbeat, cpu = now, current
+        self.emit("tour-complete", player=player, visits=visits, seconds=round(clock() - begin))
+
+
+def summarize(rows):
+    medians = {}
+    for player in ("media3", "live"):
+        group = [row for row in rows if row["player"] == player]
+        if not group:
+            continue
+        values = {"trials": len(group)}
+        for key in ("firstMotionMs", "observedMs", "maxFrameGapMs", "cpuTicksPerSecond", "pssKiB", "outputPerSecond"):
+            samples = [r.get(key) for r in group]
+            values[key] = statistics.median(samples) if None not in samples else None
+        medians[player] = values
+    return {"medians": medians}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--mode", required=True, choices=MODES)
+    parser.add_argument("--player", choices=("both", "media3", "live"), default="both")
+    parser.add_argument("--profile", choices=("standard", "short", "long"), default="standard")
+    parser.add_argument("--config", help="private JSON file or - for stdin; default uses synthetic streams")
+    parser.add_argument("--cycles", type=int)
+    parser.add_argument("--seconds", type=int)
+    parser.add_argument("--output", required=True, help="new private JSONL file")
+    parser.add_argument("--stop-file", type=Path, default=HARDWARE / "tv-bench.stop")
+    parser.add_argument("--from-step", type=int, default=1, choices=range(1, len(SUITE) + 1))
+    parser.add_argument("--through-step", type=int, default=len(SUITE), choices=range(1, len(SUITE) + 1))
+    args = parser.parse_args()
+    if not (1 <= (args.cycles if args.cycles is not None else 1) <= 1000 and
+            1 <= (args.seconds if args.seconds is not None else 1) <= 86400):
+        parser.error("invalid positive trial count or duration")
+    if args.mode == "suite" and (args.cycles or args.seconds or args.from_step > args.through_step):
+        parser.error("suite uses fixed cycles and seconds; choose an ordered step range")
+    def interrupted(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupted)
+    HARDWARE.mkdir(parents=True, exist_ok=True)
+    lock = (HARDWARE / "tv-bench.lock").open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("another bench run is active")
+    try:
+        fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:
+        sys.exit("cannot create new output")
+    with os.fdopen(fd, "w") as out:
+        def emit(event, **fields):
+            line = json.dumps(dict(event=event, time=int(time.time()), mode=args.mode,
+                                   profile=args.profile, **fields), sort_keys=True, allow_nan=False)
+            print(line, file=out, flush=True)
+            os.fsync(out.fileno())
+            try:
+                print(line, flush=True)
+            except BrokenPipeError:
+                pass  # a closed progress pipe must not discard the durable measurement
+        try:
+            device = Bench(args.serial, args.profile)
+            suite = Suite(device, args, emit)
+            check(not args.stop_file.exists(), "stop-requested")
+            try:
+                device.connect()
+                if args.mode == "suite":
+                    requested = args.player
+                    for step, (mode, cycles, seconds) in enumerate(SUITE, 1):
+                        if not args.from_step <= step <= args.through_step:
+                            continue
+                        if step >= 9 and requested == "media3":
+                            continue
+                        args.mode, args.cycles, args.seconds = mode, cycles, seconds
+                        args.player = "live" if step >= 9 else requested
+                        emit("stage", step=step, player=args.player, cycles=cycles, seconds=seconds)
+                        suite.rows.clear()
+                        suite.run()
+                    args.mode = "suite"
+                else:
+                    suite.run()
+            finally:
+                device.close()
+        except (Exception, KeyboardInterrupt) as error:
+            emit("failed", reason=str(error) if isinstance(error, Failure) else type(error).__name__)
+            return 1
+        emit("complete")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

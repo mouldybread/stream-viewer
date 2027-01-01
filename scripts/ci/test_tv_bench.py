@@ -1,0 +1,156 @@
+"""Host-only bench tests. No subprocess, Android device or camera required."""
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import tv_bench as tv
+
+
+class DeviceFake:
+    pid = "321"
+
+    def __init__(self):
+        self.now = self.session = self.frames = 0
+        self.foreground = True
+        self.name = self.tour = self.fail = None
+        self.names = []
+        self.player = "media3"
+        self.low = False
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def stop(self):
+        self.name = self.tour = None
+
+    def start(self, name):
+        self.name = name
+        self.session += 1
+        self.frames = 0
+
+    def launch(self):
+        self.foreground = True
+
+    def shell(self, *args):
+        if args[0] == "pidof":
+            return self.pid
+        if "android.intent.category.HOME" in args:
+            self.foreground = False
+        elif tv.ACTIVITY in args:
+            self.foreground = True
+            self.start(self.name)
+
+    def cpu(self):
+        return int(self.now * 5)
+
+    def pss(self):
+        return 100
+
+    def api(self, path, body=None):
+        if path == "config":
+            self.start(body["streamName"])
+        elif path == "settings":
+            self.player, self.low = body["player"], body["lowPower"]
+        elif path == "cameras":
+            self.names = [c["streamName"] for c in body]
+        elif path == "tour/start":
+            self.tour = self.now
+        elif path == "status":
+            if self.tour is not None:
+                name = self.names[int((self.now - self.tour) // 20) % len(self.names)]
+                if name != self.name:
+                    self.start(name)
+            self.frames += 15
+            bad = self.name and (self.name == self.fail or self.name.startswith("missing-"))
+            actual = ("media3" if self.player == "live" else "webview") if bad else self.player
+            return dict(player=self.player, playing=bool(self.name), lowPower=self.low,
+                        benchForeground=self.foreground, streamName=self.name, benchAlternate=self.low,
+                        benchSession=self.session if self.name and self.foreground else None,
+                        tourActive=self.tour is not None,
+                        playback=dict(player=actual, totalFrames=self.frames, firstMotionMs=200,
+                                      codec="h264", reconnects=0, queueOverflows=0, maxFrameGapMs=90))
+
+
+class BenchTest(unittest.TestCase):
+    def setUp(self):
+        self.mock = patch("tv_bench.subprocess.run", side_effect=AssertionError("no real subprocess"))
+        self.mock.start()
+        self.addCleanup(self.mock.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def test_explicit_serial_and_isolated_package(self):
+        for serial in ("", None, "-d", "a b"):
+            with self.assertRaises(tv.Failure):
+                tv.Bench(serial, "standard")
+        bench = tv.Bench("selected", "standard")
+        bench.adb = Mock(side_effect=["different"])
+        with self.assertRaisesRegex(tv.Failure, "serial-mismatch"):
+            bench.connect()
+        bench.adb = Mock(side_effect=["selected", "package:bench", "123", "40000", "", "", ""])
+        bench.api = Mock(return_value={"status": "ok"})
+        with self.assertRaisesRegex(tv.Failure, "not-bench-service"):
+            bench.connect()
+        bench.close()
+        calls = [call.args for call in bench.adb.call_args_list]
+        self.assertIn(("forward", "tcp:0", "tcp:19090"), calls)
+        self.assertEqual(("forward", "--remove", "tcp:40000"), calls[-1])
+        self.assertIn(("shell", "am", "force-stop", tv.PACKAGE), calls)
+        self.assertTrue(all("com.tpn.streamviewer" not in args for args in calls))
+
+    def test_reject_unsafe_origins(self):
+        for url in ("http://example.org", "http://x:y@127.0.0.1", "file:///tmp", "http://127.0.0.1/?token"):
+            data = dict(go2rtcUrl=url, streams=["one"])
+            with patch("sys.stdin", io.StringIO(json.dumps(data))), self.assertRaises(tv.Failure):
+                tv.config("-")
+
+    def simulate(self, mode, fail=None):
+        fake = DeviceFake()
+        fake.fail = fail
+        options = SimpleNamespace(mode=mode, config="-", cycles=1, seconds=2, player="both",
+                                  stop_file=self.folder / "stop")
+        data = dict(go2rtcUrl="http://127.0.0.1:1984", streams=["hidden-a", "hidden-b"],
+                    lowPowerStreamName="hidden-b")
+        self.events = []
+        with patch("sys.stdin", io.StringIO(json.dumps(data))), patch("tv_bench.clock", lambda: fake.now), \
+                patch("tv_bench.time.sleep", fake.sleep):
+            suite = tv.Suite(fake, options, lambda event, **kw: self.events.append(dict(event=event, **kw)))
+            suite.run()
+        return suite
+
+    def test_each_mode_completes_with_fake_motion(self):
+        for mode in tv.MODES[:-1]:
+            with self.subTest(mode=mode):
+                suite = self.simulate(mode)
+                self.assertEqual(set(tv.summarize(suite.rows)["medians"]), {"live", "media3"})
+                self.assertNotIn("hidden", json.dumps(self.events))
+                self.assertNotIn("127.0.0.1", json.dumps(self.events))
+                if mode == "sweep":
+                    self.assertTrue(all(r["seconds"] >= 10 for r in suite.rows))
+
+    def test_sweep_continues_but_failure_is_visible(self):
+        with self.assertRaisesRegex(tv.Failure, "incomplete-sweep"):
+            self.simulate("sweep", "hidden-a")
+        self.assertEqual(2, sum(r["event"] == "error" for r in self.events))
+        self.assertEqual(2, sum(r["event"] == "trial" and r["stream"] == 2 for r in self.events))
+        self.assertNotIn("hidden", json.dumps(self.events))
+
+    def test_stale_snapshot_not_counted_and_stop_file_aborts(self):
+        fake = DeviceFake()
+        fake.start("a")
+        s = fake.api("status")
+        self.assertFalse(tv.moving(s, "media3", "a", s["benchSession"]))
+        s["playback"]["firstMotionMs"] = None
+        self.assertFalse(tv.moving(s, "media3", "a"))
+        (self.folder / "stop").touch()
+        with self.assertRaisesRegex(tv.Failure, "stop-requested"):
+            self.simulate("steady")
+
+
+if __name__ == "__main__":
+    unittest.main()
