@@ -192,20 +192,18 @@
             return Promise.reject(new Error('No clipboard'));
         }
 
+        // The new token is shown only inside the modal, and only while the controller holds it.
         function render(view) {
-            byId('token-state').textContent = view.exists === null ? 'Checking…' : (view.exists ? 'Set' : 'None');
+            var modal = byId('token-modal');
             var input = byId('token-value');
-            input.value = view.token === null ? '' : view.token;
-            input.classList.toggle('hidden', view.token === null);
-            byId('token-hint').classList.toggle('hidden', view.token === null);
+            var showing = view.token !== null;
+            var wasOpen = modal.classList.contains('open');
+            input.value = showing ? view.token : '';
+            modal.classList.toggle('open', showing);
+            if (showing && !wasOpen) byId('token-copy').focus();
 
             var make = byId('token-make');
-            make.textContent = view.armed === 'replace' ? 'Press again to confirm' : (view.exists ? 'Replace token' : 'Generate token');
-            make.classList.toggle('armed', view.armed === 'replace');
-            make.disabled = view.busy || view.exists === null;
-
-            byId('token-copy').classList.toggle('hidden', view.token === null);
-            byId('token-hide').classList.toggle('hidden', view.token === null);
+            make.disabled = view.busy || view.exists !== false;
 
             var revoke = byId('token-revoke');
             revoke.textContent = view.armed === 'revoke' ? 'Press again to confirm' : 'Remove token';
