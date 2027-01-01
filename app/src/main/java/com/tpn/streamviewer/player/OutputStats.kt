@@ -1,7 +1,10 @@
 package com.tpn.streamviewer.player
 
+import java.util.concurrent.atomic.AtomicLong
+
 /** One decoder attempt. The decoder thread writes, existing watchdog ticks sample the rate. */
 internal class OutputStats(private val startedMs: Long) {
+    val attemptId = generation.incrementAndGet()
     private var count = 0L
     private var sampleAt = startedMs
     private var sampleCount = 0L
@@ -11,6 +14,8 @@ internal class OutputStats(private val startedMs: Long) {
     val hasMotion: Boolean
         @Synchronized get() = motion != null
     private var firstPts = 0L
+    val firstPtsUs: Long?
+        @Synchronized get() = firstPts.takeIf { count > 0 }
     private var maxGap: Long? = null
     val window = MotionWindow()
     @Volatile var lastFrameMs = 0L
@@ -38,8 +43,12 @@ internal class OutputStats(private val startedMs: Long) {
             sampleCount = count
         }
         return base.copy(
-            totalFrames = count, fps = rate, firstFrameMs = first,
+            benchAttempt = attemptId, totalFrames = count, fps = rate, firstFrameMs = first,
             firstMotionMs = motion, maxFrameGapMs = maxGap
         )
+    }
+
+    private companion object {
+        val generation = AtomicLong()
     }
 }

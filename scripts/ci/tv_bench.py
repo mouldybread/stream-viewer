@@ -30,7 +30,8 @@ SUITE = (("cold", 30, 3), ("switch", 50, 3), ("steady", 1, 1800), ("tour", 1, 18
          ("continuous", 1, 43200), ("tour", 1, 43200))
 METRICS = ("firstFrameMs", "firstMotionMs", "maxFrameGapMs", "totalFrames", "fps",
            "width", "height", "droppedFrames", "reconnects", "queueOverflows", "bufferedMs",
-           "queueBytes", "queueAgeMs", "queueDepth")
+           "queueBytes", "queueAgeMs", "queueDepth", "benchAttempt",
+           "benchInitialBufferMs", "benchTargetMs", "benchSeekDelayMs")
 clock = time.monotonic
 
 
@@ -276,6 +277,48 @@ def moving(status, player, stream, old=None, alternate=False):
                       (p["totalFrames"] or 0) >= 2) else False
 
 
+class RecoveryProgress:
+    """Compare frames only within one new decoder attempt, never across resets."""
+    def __init__(self, before, player):
+        check(moving(before, player, "cam1"), "missing-before-motion")
+        self.session = before["benchSession"]
+        self.player = player
+        self.floor = before["playback"].get("benchAttempt")
+        check(type(self.floor) is int and self.floor > 0, "bench-attempt-required")
+        self.highest = self.floor
+        self.baseline = None
+
+    def observe(self, s):
+        p = s["playback"]
+        check(s["streamName"] == "cam1" and s["player"] == self.player and s["playing"], "logical-change")
+        check(s.get("benchForeground"), "background")
+        if p["player"] is not None and p["player"] != self.player:
+            raise Failure("recovery-used-fallback")
+        if not s.get("benchSession"):
+            return False
+        check(s["benchSession"] == self.session and s.get("benchAlternate") is False, "session-replaced")
+        attempt = p.get("benchAttempt")
+        if type(attempt) is not int:
+            self.floor, self.baseline = self.highest, None
+            return False
+        if attempt <= self.floor or attempt < self.highest:
+            return False
+        # A further restart invalidates the previous baseline even before it has a picture.
+        if attempt > self.highest:
+            self.highest, self.baseline = attempt, None
+        count = p["totalFrames"] or 0
+        if (p["player"] != self.player or p["reconnects"] <= 0 or p["firstMotionMs"] is None or count < 2):
+            return False
+        if self.baseline is None:
+            self.baseline = (attempt, p["reconnects"], p["firstMotionMs"], count)
+            return False
+        identity, retries, motion, first = self.baseline
+        if attempt != identity:
+            return False
+        check((p["reconnects"], p["firstMotionMs"]) == (retries, motion) and count >= first, "counter-reset")
+        return s if count > first else False
+
+
 class Suite:
     def __init__(self, bench, options, emit):
         self.device, self.options, self.emit = bench, options, emit
@@ -341,6 +384,7 @@ class Suite:
         initial = until(40, lambda: moving(self.status(), player, name, old, low), "no-motion")
         observed = round((clock() - started) * 1000)
         token = initial["benchSession"]
+        attempt = initial["playback"].get("benchAttempt")
         first = last = initial["playback"]["totalFrames"]
         cpu = self.device.cpu()
         begin = progress = heartbeat = clock()
@@ -349,6 +393,7 @@ class Suite:
             s = self.status()
             check(moving(s, player, name, alternate=low) and s["benchSession"] == token, "session-replaced")
             p = s["playback"]
+            check(p.get("benchAttempt") == attempt, "attempt-replaced")
             count = p["totalFrames"]
             now = clock()
             check(count >= last and p["firstMotionMs"] == initial["playback"]["firstMotionMs"], "counter-reset")
@@ -390,7 +435,7 @@ class Suite:
     def disconnect(self, player):
         fixture = Publisher(self.options.fixture_dir)
         self.trial(player, 0, 3, "before-disconnect")
-        before = self.status()
+        progress = RecoveryProgress(self.status(), player)
         started = clock()
         try:
             fixture.unplug()
@@ -402,26 +447,15 @@ class Suite:
         # No play or settings calls during recovery. A fallback remains visible and fails parity.
         restored = clock()
         until(60, lambda: fixture.seen("open"), "reader-not-reopened")
-        def sample():
-            s = self.status()
-            p = s["playback"]
-            check(s["streamName"] == "cam1" and s["player"] == player and s["playing"], "logical-change")
-            if s.get("benchSession") == before["benchSession"] and p["reconnects"] == 0:
-                return False
-            return s if (s.get("benchSession") and p["firstMotionMs"] is not None and
-                         (p["totalFrames"] or 0) >= 2) else False
-        fresh = until(35, sample, "no-recovery")
-        initial = fresh["playback"]["totalFrames"]
-        def advancing():
-            s = sample()
-            return s if (s and s["benchSession"] == fresh["benchSession"] and
-                         s["playback"]["totalFrames"] > initial) else False
-        end = until(10, advancing, "recovery-frozen")
+        def first_motion():
+            progress.observe(self.status())
+            return progress.baseline
+        until(35, first_motion, "no-recovery")
+        end = until(10, lambda: progress.observe(self.status()), "recovery-frozen")
         owner = end["playback"]["player"]
         self.emit("recovery", player=player, round=self.round, activePlayer=owner,
                   outageMs=round(1000 * (clock() - started)), afterRestoreMs=round(1000 * (clock() - restored)),
                   **metrics(end["playback"]))
-        check(owner == player, "recovery-used-fallback")
 
     def run(self):
         self.setup()
@@ -484,7 +518,7 @@ class Suite:
         until(12, initial, "tour-start-timeout")
         begin = switched = progress = heartbeat = clock()
         cpu = self.device.cpu()
-        index, token, last, visits = -1, None, 0, 0
+        index, token, attempt, last, visits = -1, None, None, 0, 0
         while clock() - begin < seconds or visits < 2:
             time.sleep(1)
             s = self.status()
@@ -502,8 +536,10 @@ class Suite:
             if not last:
                 check(s["benchSession"] != token, "unchanged-session")
                 token, visits = s["benchSession"], visits + 1
+                attempt = s["playback"].get("benchAttempt")
                 self.emit("visit", player=player, stream=index + 1, visit=visits, **self.latest)
             count = s["playback"]["totalFrames"]
+            check(s["playback"].get("benchAttempt") == attempt, "attempt-replaced")
             check(s["benchSession"] == token and count >= last, "tour-restarted")
             if count > last:
                 progress, last = now, count

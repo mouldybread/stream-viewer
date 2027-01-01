@@ -82,7 +82,11 @@ arguments, executable and fixture log descriptor. Only the pinned cam1 publisher
 SIGTERM. The runner waits for reader closure and restores that publisher in cleanup. It
 does not issue another play command. A new reader and rising output on the same logical
 camera are required. A recovery on a different player is reported, but fails the same-player
-gate. If interrupted or restoration fails, the reviewer should check the publisher before
+gate. This mode requires bench v5 or newer. Before unplugging, it records the active
+`playback.benchAttempt` and `benchSession`. Recovery requires a higher attempt ID, a positive
+reconnect count and two rising frame samples on that same new attempt in the original
+session. A further retry needs its own baseline even when its frame count is higher.
+If interrupted or restoration fails, the reviewer should check the publisher before
 continuing. This tests publisher loss, not loss of the ADB transport or Wi-Fi.
 
 After established motion, Live should now report a positive reconnect count on recovery
@@ -90,6 +94,13 @@ without switching to Media3. Its bounded delays are 1, 2 and 4 seconds. Use the 
 `fallback` mode to check an initially absent stream still changes players immediately.
 
 ## Evidence
+
+Bench-only attempt IDs increase per decoder within the app process. They are null in
+backoff. On Media3 the first reported buffered position is `benchInitialBufferMs`. Compare
+it with the rounded catch-up destination `benchTargetMs`. A `benchSeekDelayMs` of zero
+means immediate seek, a positive value means a later buffered update permitted the seek,
+and an absent delay means no seek was issued. These are observations of the player, not
+proof of RTSP reader continuity. Check the fixture events separately.
 
 Each JSONL line is flushed and synced. The file is created exclusively with mode 0600. Only
 ordinal stream numbers and allowlisted metrics are reported. Require a final `complete` event

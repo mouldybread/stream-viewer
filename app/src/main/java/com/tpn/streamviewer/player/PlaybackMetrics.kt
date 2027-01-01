@@ -23,7 +23,12 @@ data class PlaybackMetrics(
     val queueDepth: Int? = null,
     val queueAgeMs: Long? = null,
     val queueOverflows: Int? = null,
-    val reconnects: Int = 0
+    val reconnects: Int = 0,
+    // Tied to this immutable sample, not read from a separate mutable owner. Never in toMap().
+    internal val benchAttempt: Long? = null,
+    internal val benchInitialBufferMs: Long? = null,
+    internal val benchTargetMs: Long? = null,
+    internal val benchSeekDelayMs: Long? = null
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "player" to player?.id,

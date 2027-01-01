@@ -15,6 +15,7 @@ class DeviceFake:
 
     def __init__(self):
         self.now = self.session = self.frames = 0
+        self.attempt = self.reconnects = 0
         self.foreground = True
         self.name = self.tour = self.fail = None
         self.names = []
@@ -31,6 +32,12 @@ class DeviceFake:
     def start(self, name):
         self.name = name
         self.session += 1
+        self.attempt += 1
+        self.frames = self.reconnects = 0
+
+    def reconnect(self):
+        self.attempt += 1
+        self.reconnects += 1
         self.frames = 0
 
     def launch(self):
@@ -77,7 +84,8 @@ class DeviceFake:
                         benchSession=self.session if self.name and self.foreground else None,
                         tourActive=self.tour is not None,
                         playback=dict(player=actual, totalFrames=self.frames, firstMotionMs=200,
-                                      codec="h264", reconnects=0, queueOverflows=0, maxFrameGapMs=90))
+                                      benchAttempt=self.attempt, codec="h264", reconnects=self.reconnects,
+                                      queueOverflows=0, maxFrameGapMs=90))
 
 
 class BenchTest(unittest.TestCase):
@@ -164,7 +172,7 @@ class BenchTest(unittest.TestCase):
                               fixture_dir=self.folder, stop_file=self.folder / "stop")
         fixture = Mock()
         fixture.seen.return_value = True
-        fixture.restore.side_effect = lambda: fake.start("cam1")
+        fixture.restore.side_effect = fake.reconnect
         suite = tv.Suite(fake, opt, Mock())
         suite.play = Mock(wraps=suite.play)
         with patch("tv_bench.Publisher", return_value=fixture), patch("tv_bench.clock", lambda: fake.now), \
@@ -177,6 +185,57 @@ class BenchTest(unittest.TestCase):
             with self.assertRaisesRegex(tv.Failure, "reader-never-closed"):
                 suite.run()
             self.assertEqual(fixture.restore.call_count, 2)
+
+    def test_stale_high_count_cannot_anchor_or_pass_recovery(self):
+        fake = DeviceFake()
+        fake.start("cam1")
+        fake.frames = 135
+        before = fake.api("status")
+        progress = tv.RecoveryProgress(before, "media3")
+        saved = json.dumps(before)
+        fake.reconnects = 1  # Old snapshot with new retry count, even if it appears to rise.
+        self.assertFalse(progress.observe(fake.api("status")))
+        self.assertFalse(progress.observe(fake.api("status")))
+        self.assertIsNone(progress.baseline)
+        fake.reconnect()
+        fresh = fake.api("status")
+        self.assertFalse(progress.observe(fresh))
+        self.assertFalse(progress.observe(fresh))
+        self.assertTrue(progress.observe(fake.api("status")))  # 30 is below the old 150.
+        self.assertEqual(saved, json.dumps(before))
+
+    def test_attempt_change_even_to_larger_count_needs_its_own_progress(self):
+        fake = DeviceFake()
+        fake.start("cam1")
+        before = fake.api("status")
+        progress = tv.RecoveryProgress(before, "media3")
+        fake.reconnect()
+        self.assertFalse(progress.observe(fake.api("status")))
+        delayed = fake.api("status")
+        fake.reconnect()
+        fake.frames = 200
+        newer = fake.api("status")
+        self.assertFalse(progress.observe(newer))
+        self.assertFalse(progress.observe(delayed))
+        self.assertFalse(progress.observe(newer))
+        self.assertTrue(progress.observe(fake.api("status")))
+        fake.start("cam1")
+        with self.assertRaisesRegex(tv.Failure, "session-replaced"):
+            progress.observe(fake.api("status"))
+        before["playback"].pop("benchAttempt")
+        with self.assertRaisesRegex(tv.Failure, "bench-attempt-required"):
+            tv.RecoveryProgress(before, "media3")
+
+    def test_same_session_replacement_cannot_pass_a_healthy_trial(self):
+        fake = DeviceFake()
+        opt = SimpleNamespace(config=None, stop_file=self.folder / "stop")
+        suite = tv.Suite(fake, opt, Mock())
+        def replace(seconds):
+            fake.sleep(seconds)
+            fake.attempt += 1  # Same stream/session, rising counter, no visible reconnect.
+        with patch("tv_bench.clock", lambda: fake.now), patch("tv_bench.time.sleep", replace), \
+                self.assertRaisesRegex(tv.Failure, "attempt-replaced"):
+            suite.trial("media3", 0, 3)
 
     def test_disconnect_rejects_external_directory_and_unverified_publisher(self):
         with self.assertRaisesRegex(tv.Failure, "not-private-fixture"):
