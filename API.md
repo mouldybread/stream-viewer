@@ -318,7 +318,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" 
 
 ### GET /api/esphome/status
 
-Returns the state of the ESPHome API that Home Assistant connects to, which is a separate server. It listens on port 6053, or on the next free port up to 6072 when another program holds 6053 (see `docs/design/esphome.md`). `enabled` is the saved switch, `running` is whether the server is listening (it can lag a moment behind `enabled`, and stays false while every port from 6053 to 6072 is busy), `name` is the device name Home Assistant sees, `port` is the port the server really uses (6053 while it is not running) and `clients` is the number of clients connected now. The answer never holds the encryption key. A client that saved the port, such as a Home Assistant entry added by hand, must be given the port shown here.
+Returns the state of the ESPHome API that Home Assistant connects to, which is a separate server. It listens on port 6055, or on the next free port up to 6074 when another program holds 6055 (see `docs/design/esphome.md`). `enabled` is the saved switch, `running` is whether the server is listening (it can lag a moment behind `enabled`, and stays false while every port from 6055 to 6074 is busy), `name` is the device name Home Assistant sees, `port` is the port the server really uses (6055 while it is not running) and `clients` is the number of clients connected now. The answer never holds the encryption key. A client that saved the port, such as a Home Assistant entry added by hand, must be given the port shown here.
 
 Required fields: none
 
