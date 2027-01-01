@@ -314,6 +314,14 @@ test('only file names the server will serve are used', () => {
 
 // --- The page and the script agree -------------------------------------------
 
+test('player selector starts with Live as the only default and keeps both saved alternatives', () => {
+    const select = /<select id="player-select">([\s\S]*?)<\/select>/.exec(read('index.html'));
+    assert.ok(select);
+    const options = [...select[1].matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)];
+    assert.deepEqual(options.map((m) => m[1]), ['live', 'media3', 'webview']);
+    assert.deepEqual(options.map((m) => m[2]), ['Live RTSP (default)', 'Media3', 'WebView']);
+});
+
 test('every element id the script asks for exists in index.html', () => {
     const html = read('index.html');
     const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));

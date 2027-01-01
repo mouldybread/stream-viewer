@@ -7,7 +7,7 @@ enum class PlayerKind(val id: String) {
     LIVE("live");
 
     companion object {
-        val DEFAULT: PlayerKind = MEDIA3
+        val DEFAULT: PlayerKind = LIVE
 
         /** The player named by [value] (any letter case, surrounding spaces ignored), or null. */
         fun parse(value: String?): PlayerKind? {

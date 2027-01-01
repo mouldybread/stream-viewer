@@ -37,7 +37,7 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 
 - Automatically indexes cameras from your go2rtc server
 - WebRTC and MSE playback, with automatic fallback
-- Media3 over RTSP by default, with WebView fallback. The optional experimental Live RTSP player uses Android MediaCodec directly and falls back to Media3.
+- Live RTSP by default for H.264 and H.265 video. It uses Android MediaCodec directly and falls back to Media3, then WebView, per camera. An explicitly saved player choice is kept on upgrade.
 - Optional low-power stream per camera: enter an existing go2rtc stream name below the camera and turn on Low-power mode. The normal feed remains the fallback.
 - Live playback numbers
 - Camera tour mode

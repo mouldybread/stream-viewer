@@ -7,10 +7,10 @@ How a camera gets onto the screen, which players exist, and how the app chooses 
 | Player | What it does | When it is used |
 |---|---|---|
 | WebView | Loads the stream page. The page plays WebRTC or MSE from go2rtc's WebSocket in a `<video>` element. | Explicit or final fallback. |
-| Live | RTSP/TCP video only, with asynchronous Android MediaCodec output to the same surface. | Explicit `live` only. Terminal failure or exhausted retries fall back to Media3 for this camera for 30 minutes. |
-| Media3 | ExoPlayer reads go2rtc's RTSP output (`rtsp://<go2rtc host>:8554/<stream>`) over TCP and draws on a `SurfaceView`. Audio is off. | When the saved `player` is `media3`. |
+| Live | RTSP/TCP video only, with asynchronous Android MediaCodec output to the same surface. | Default or explicit `live`. Terminal failure or exhausted retries fall back to Media3 for this camera for 30 minutes. |
+| Media3 | ExoPlayer reads go2rtc's RTSP output (`rtsp://<go2rtc host>:8554/<stream>`) over TCP and draws on a `SurfaceView`. Audio is off. | Explicit `media3` or fallback from Live. |
 
-The saved `player` is set with `POST /api/settings` (or the settings screen when it exists). It is read at the start of every play request, so a change applies to the next camera that starts, not to the one on screen.
+Set `player` in the web interface or with `POST /api/settings`. When no valid preference exists, `PlayerSettings` reads `PlayerKind.DEFAULT` (Live) without writing it. Upgrades preserve explicitly saved Media3 and WebView choices. A change applies to the next camera that starts, not to the one on screen.
 
 ## Choosing a player
 
@@ -25,12 +25,12 @@ drops and reconnects. Release builds ignore this extra and always use standard.
 `NativePlayback.wants(streamName)` asks `PlayerSelector`:
 
 1. The preferred player is the saved `player`. (A per-camera override is planned.)
-2. Start at the selected player in Live, Media3 (default), WebView order. Skip any player blocked for this camera in the last 30 minutes.
+2. Start at the selected player in Live (default), Media3, WebView order. Skip any player blocked for this camera in the last 30 minutes.
 3. The WebView is never skipped, so every camera always has a player.
 
 One exhausted start sequence of Media3 counts as one failure. A start sequence is 3 failed tries in a row, 5 s and 10 s apart (the shared backoff). A stall of more than 15 s in buffering counts as a failure too, and so does a picture that stops: once Media3 is playing, no new frame for 5 s is a failure (`frozen`), whatever the player state. After a failure the controller plays the same stream again and the selector sends it to the WebView. After 30 minutes the next start of that camera tries Media3 again. Media3 shows the first picture immediately, but resets its retry budget only after three or more distinct frame timestamps spanning at least 5 seconds without a freeze.
 
-## Experimental direct playback
+## Live RTSP playback
 
 Live is not an ExoPlayer load-control mode. One socket worker negotiates DESCRIBE, SETUP of one
 video track and PLAY, skips RTCP, and sends session OPTIONS keepalives. It requires a 90 kHz

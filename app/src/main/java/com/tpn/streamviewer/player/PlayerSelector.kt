@@ -3,7 +3,7 @@ package com.tpn.streamviewer.player
 /**
  * Chooses the player for a camera and remembers which players keep failing.
  *
- * Opt-in [PlayerKind.LIVE] falls back to [PlayerKind.MEDIA3], then [PlayerKind.WEBVIEW]. A camera starts with
+ * [PlayerKind.LIVE] falls back to [PlayerKind.MEDIA3], then [PlayerKind.WEBVIEW]. A camera starts with
  * its own override, or else [globalDefault]. After [maxFailures] failed starts in a row a player
  * is skipped for that camera for [rememberMs], and the next one in the order is used. The last
  * player in the order is never skipped, so a camera always has a player. After [rememberMs] the

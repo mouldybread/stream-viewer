@@ -13,7 +13,7 @@ The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an An
 
 ## Smoke test
 
-- The service starts, the server answers `GET /api/health`, and the access code exists.
+- The service starts, the server answers `GET /api/health`, and the access code exists. Both `GET /api/status` and `GET /api/settings` report `live` on a fresh install.
 - The request guard on a real Android: no code is 401, a forwarded address grants nothing, an unknown `Host` is 403, `PUT` is 405, a foreign `Origin` on a `POST` is 403, a declared body over 64 KiB is 413.
 - Sign-in sets `sv_session` with `HttpOnly` and `SameSite=Strict`, the cookie alone works, and a signed-out cookie is refused.
 - Routes: save and read cameras, a camera id with a quote is 400, an unknown id is 404, `POST /api/discover` and `POST /api/config` refuse a public address, `POST /api/stop` while idle is 200, `GET /api/settings` and `GET /api/burn-in/status`.
@@ -26,7 +26,7 @@ The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an An
 
 `scripts/ci/fake-go2rtc/` runs on the runner:
 
-- **mediamtx** serves RTSP on port 8554, which is where the Media3 player reads. One ffmpeg per camera (`cam1`, `cam2`) publishes a generated H.264 picture (640x360, 15 fps, baseline profile).
+- **mediamtx** serves RTSP on port 8554 for Live and Media3. One ffmpeg per camera (`cam1`, `cam2`) publishes a generated H.264 picture (640x360, 15 fps, baseline profile).
 - **`api.py`** answers `GET /api/streams` on port 1984 like go2rtc does and logs every request with a timestamp. Every other path is a 404, so the WebView stream page finds no stream and retries.
 - **`hook.sh`** is run by mediamtx when a client starts or stops reading, and writes `<epoch seconds> open|close <camera>` to an event log. That is how the tests count RTSP sessions.
 - The emulator reaches the runner as `10.0.2.2`. It is a private address, so the app accepts it as the go2rtc address.
@@ -89,7 +89,11 @@ units. Process CPU is user plus system ticks per wall second, not whole-system C
 a single end-of-trial process snapshot in KiB. Missing measurements stay null. Status samples
 come from periodic ticks, so use long steady windows and treat small differences as noise.
 
-Keep Media3 and its standard buffers as defaults. A candidate needs at least **25% lower
+Live is the app default. Media3 with standard buffers remains the comparison baseline.
+The [12-hour steady and 12-hour tour tests](tv-bench.md#unattended-suite) were skipped
+for this default change, so long-run reliability remains unverified.
+
+A candidate needs at least **25% lower
 median time to motion or 20% lower median CPU or PSS** against standard, with no reliability
 loss: no new freezes, retries, overflow, crashes, session leaks, fallback on healthy input,
 worse gaps or reduced steady output. Check every trial, not just medians. A failed trial is

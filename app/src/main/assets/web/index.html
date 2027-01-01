@@ -63,8 +63,8 @@
             <div class="tile">
                 <label class="tile-label" for="player-select">Player</label>
                 <select id="player-select">
-                    <option value="media3">Media3 (default)</option>
-                    <option value="live">Live RTSP (experimental)</option>
+                    <option value="live">Live RTSP (default)</option>
+                    <option value="media3">Media3</option>
                     <option value="webview">WebView</option>
                 </select>
             </div>
@@ -89,7 +89,7 @@
         </div>
         <div class="hint" id="player-note"></div>
         <dl class="metrics hidden" id="metrics"></dl>
-        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>Changes apply on the next start. Native players use go2rtc RTSP port 8554. Live tries Media3 if video fails. Low-power mode uses each camera's optional stream name.</div>
+        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>Changes apply on the next start. Live and Media3 use go2rtc RTSP port 8554. Live falls back to Media3, then WebView. Low-power mode uses each camera's optional stream name.</div>
     </div>
 
     <div class="section" id="esphome-section">

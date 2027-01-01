@@ -25,7 +25,8 @@ class PlayerKindTest {
     }
 
     @Test
-    fun theDefaultIsMedia3() {
-        assertEquals(PlayerKind.MEDIA3, PlayerKind.DEFAULT)
+    fun theDefaultIsLive() {
+        assertEquals(PlayerKind.LIVE, PlayerKind.DEFAULT)
+        assertEquals("live", PlayerKind.DEFAULT.id)
     }
 }

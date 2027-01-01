@@ -9,7 +9,7 @@ class NativeFallbackPolicyTest {
     private val selector = PlayerSelector(now = { clock }, rememberMs = 1_000L, maxFailures = 1)
 
     @Test
-    fun experimentalLiveFallsThroughMedia3AndOnlyForTheFailedCamera() {
+    fun liveFallsThroughMedia3AndOnlyForTheFailedCamera() {
         selector.globalDefault = PlayerKind.LIVE
         assertEquals(PlayerKind.LIVE, selector.choose("front"))
         assertEquals(PlayerKind.MEDIA3, selector.reportFailure("front", PlayerKind.LIVE))
@@ -20,7 +20,7 @@ class NativeFallbackPolicyTest {
     }
 
     @Test
-    fun oneFailureSendsTheCameraToTheWebView() {
+    fun oneExhaustedMedia3SequenceSendsTheCameraToTheWebView() {
         selector.globalDefault = PlayerKind.MEDIA3
         assertEquals(PlayerKind.MEDIA3, selector.choose("cam1"))
         assertEquals(PlayerKind.WEBVIEW, selector.reportFailure("cam1", PlayerKind.MEDIA3))
