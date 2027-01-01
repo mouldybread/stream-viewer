@@ -13,6 +13,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Log as MediaLog
+import com.tpn.streamviewer.BuildConfig
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -133,6 +135,7 @@ internal class Media3Player(
     }
 
     override fun start(request: PlayRequest) {
+        if (BuildConfig.TV_BENCH) MediaLog.setLogLevel(MediaLog.LOG_LEVEL_OFF)
         stop()
         this.request = request
         main.postDelayed(tick, TICK_MS)
@@ -166,7 +169,7 @@ internal class Media3Player(
         val current = request ?: return
         val url = RtspUrl.build(current.go2rtcUrl, current.sourceName, rtspPort())
         if (url == null) {
-            Log.e(tag, "No RTSP address for ${current.streamName}")
+            if (!BuildConfig.TV_BENCH) Log.e(tag, "No RTSP address for ${current.streamName}")
             setPhase(PlayerPhase.FAILED)
             return
         }

@@ -57,7 +57,7 @@ class AndroidWebServer(
     onStop: () -> Unit,
     tourActive: () -> Boolean,
     displayAttached: () -> Boolean
-) : NanoHTTPD(port) {
+) : NanoHTTPD(if (BuildConfig.TV_BENCH) "127.0.0.1" else null, port) {
 
     private val tag = "AndroidWebServer"
     private val logs = LogBuffer(tag)
@@ -66,7 +66,9 @@ class AndroidWebServer(
     private val secrets = PrefsSecretStore(context)
     private val access = AccessControl(secrets)
     private val limiter = RateLimiter()
-    private val guard = RequestGuard(access, limiter, port, { DeviceAddresses.get() })
+    private val guard = RequestGuard(access, limiter, port, {
+        if (BuildConfig.TV_BENCH) emptySet() else DeviceAddresses.get()
+    })
     private val urlPolicy = UrlPolicy({ state.go2rtcServerUrl })
 
     private val authHandlers = AuthHandlers(LoginService(access, limiter), access, logs)
@@ -185,13 +187,18 @@ class AndroidWebServer(
 
     /** 404 for a path that does not exist, 405 with Allow for a known path with the wrong method. */
     private fun routeApi(session: IHTTPSession, uri: String, method: Method, peer: String): Response {
+        if (BuildConfig.TV_BENCH && uri.startsWith("/api/esphome/")) {
+            return Responses.error(Response.Status.NOT_FOUND, "Not found")
+        }
         val allowed = ApiRoutes.allowedMethods(uri)
             ?: return Responses.error(Response.Status.NOT_FOUND, "Not found")
         val verb = if (method == Method.HEAD) "GET" else method.name
         if (verb !in allowed) return Responses.methodNotAllowed(ApiRoutes.allowHeader(allowed))
 
         return when ("$verb ${ApiRoutes.pattern(uri)}") {
-            "GET /api/health" -> Responses.json(Response.Status.OK, JSONObject().put("status", "ok"))
+            "GET /api/health" -> Responses.json(Response.Status.OK, JSONObject().put("status", "ok").apply {
+                if (BuildConfig.TV_BENCH) put("benchPackage", BuildConfig.APPLICATION_ID)
+            })
             "POST /api/login" -> authHandlers.handleLogin(session, peer)
             "POST /api/logout" -> authHandlers.handleLogout(session)
 

@@ -7,6 +7,7 @@ import android.view.View
 import android.webkit.WebView
 import android.widget.FrameLayout
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.player.live.LivePlayer
 
 /**
@@ -68,6 +69,7 @@ class NativePlayback(
      * screen when coming from the WebView, or when the new stream backs off or fails.
      */
     fun start(request: PlayRequest) {
+        if (BuildConfig.TV_BENCH) BenchProbe.session = null
         val next = checkNotNull(selected)
         // Codec ownership changes synchronously on the main thread, including during fallback.
         if (owner !== next) owner?.stop()
@@ -90,6 +92,7 @@ class NativePlayback(
             PerfLog.event("overlayShown")
         }
         next.start(request)
+        if (BuildConfig.TV_BENCH && owner === next && lastRequest === request) BenchProbe.started(request)
     }
 
     /**
@@ -97,6 +100,7 @@ class NativePlayback(
      * numbers belong to the stream that is going away, so they are cleared too.
      */
     fun stop() {
+        if (BuildConfig.TV_BENCH) BenchProbe.session = null
         active = false
         lastRequest = null
         state.webMetrics = PlaybackMetrics.NONE
@@ -108,6 +112,7 @@ class NativePlayback(
     }
 
     fun release() {
+        if (BuildConfig.TV_BENCH) BenchProbe.session = null
         active = false
         lastRequest = null
         media3.release()

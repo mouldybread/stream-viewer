@@ -1,6 +1,8 @@
 package com.tpn.streamviewer.server
 
 import androidx.core.content.edit
+import com.tpn.streamviewer.BuildConfig
+import com.tpn.streamviewer.player.BenchProbe
 import com.tpn.streamviewer.security.CameraInput
 import com.tpn.streamviewer.security.Redact
 import com.tpn.streamviewer.security.UrlCheck
@@ -74,7 +76,15 @@ internal class StreamHandlers(
             put("player", state.playerSettings.player.id)
             put("lowPower", state.playerSettings.lowPower)
             put("tourInterval", TourInterval.read(state.appPrefs))
+            val token = if (BuildConfig.TV_BENCH) BenchProbe.session else null
             put("playback", PlaybackJson.toJson(state.playbackMetrics()))
+            if (BuildConfig.TV_BENCH) {
+                put("benchForeground", BenchProbe.foreground)
+                if (token != null && token === BenchProbe.session && token.logical == optString("streamName")) {
+                    put("benchSession", token.id)
+                    put("benchAlternate", token.alternate)
+                }
+            }
         }
         return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
     }

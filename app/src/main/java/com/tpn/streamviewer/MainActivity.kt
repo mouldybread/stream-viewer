@@ -36,6 +36,7 @@ import com.tpn.streamviewer.launch.DebugExtras
 import com.tpn.streamviewer.launch.LaunchIntentHandler
 import com.tpn.streamviewer.player.NativePlayback
 import com.tpn.streamviewer.player.BufferProfile
+import com.tpn.streamviewer.player.BenchProbe
 import com.tpn.streamviewer.player.PlaceholderScreen
 import com.tpn.streamviewer.player.PlaybackStopper
 import com.tpn.streamviewer.player.PlayerController
@@ -172,6 +173,7 @@ class MainActivity : AppCompatActivity() {
 
             webView.webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                    if (BuildConfig.TV_BENCH) return true
                     try {
                         val logMsg = "[${consoleMessage.sourceId()}:${consoleMessage.lineNumber()}] ${consoleMessage.message()}"
                         when (consoleMessage.messageLevel()) {
@@ -201,7 +203,7 @@ class MainActivity : AppCompatActivity() {
 
             // The service owns the web server. Starting it again while it runs only reconciles.
             ContextCompat.startForegroundService(this, Intent(this, StreamViewerService::class.java))
-            requestNotificationPermission()
+            if (!BuildConfig.TV_BENCH) requestNotificationPermission()
             ipTextView.text = ""
 
             // Attaching replays a play or tour command that arrived while no screen was open.
@@ -245,7 +247,7 @@ class MainActivity : AppCompatActivity() {
             // On the very first launch the access code opens on its own; later it opens on a long press of select.
             mainHandler.postDelayed({
                 try {
-                    accessOverlay.showIfFirstLaunch()
+                    if (!BuildConfig.TV_BENCH) accessOverlay.showIfFirstLaunch()
                 } catch (e: Exception) {
                     Log.e(tag, "Error showing the access code", e)
                 }
@@ -336,6 +338,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         try {
             player.suspendPlayback()
+            if (BuildConfig.TV_BENCH) BenchProbe.foreground = false
             webView.onPause()
             webView.pauseTimers()
         } catch (e: Exception) {
@@ -349,6 +352,7 @@ class MainActivity : AppCompatActivity() {
             webView.onResume()
             webView.resumeTimers()
             player.resumePlayback()
+            if (BuildConfig.TV_BENCH) BenchProbe.foreground = true
         } catch (e: Exception) {
             Log.e(tag, "Error in onResume", e)
         }

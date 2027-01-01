@@ -76,7 +76,7 @@ class StreamPageBridge(
     fun onStreamError(message: String, token: Int) {
         activity.runOnUiThread {
             if (token != state.gate.webGeneration) return@runOnUiThread
-            Log.e(tag, "Stream error from JS: $message")
+            if (!com.tpn.streamviewer.BuildConfig.TV_BENCH) Log.e(tag, "Stream error from JS: $message")
             serverProvider()?.addLog("Stream error: $message")
 
             // IGNORING EXPECTED TEARDOWN ERRORS

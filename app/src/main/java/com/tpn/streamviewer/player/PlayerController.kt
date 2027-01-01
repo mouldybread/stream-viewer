@@ -11,6 +11,7 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.data.CameraRepository
 import java.net.URLEncoder
 
@@ -218,8 +219,10 @@ class PlayerController(
 
         try {
             Log.d(tag, "=== Play Stream Request ===")
-            Log.d(tag, "go2rtc URL: $go2rtcUrl")
-            Log.d(tag, "Stream Name: $streamName")
+            if (!BuildConfig.TV_BENCH) {
+                Log.d(tag, "go2rtc URL: $go2rtcUrl")
+                Log.d(tag, "Stream Name: $streamName")
+            }
             Log.d(tag, "Protocol: $protocol")
 
             val nativeNext = native.wants(streamName)
@@ -259,8 +262,10 @@ class PlayerController(
             val encoded = URLEncoder.encode(request.sourceName, "UTF-8").replace("+", "%20")
             val streamUrl = "$wsProtocol$serverUrl/api/ws?src=$encoded"
 
-            Log.d(tag, "Normalized URL: $normalizedUrl")
-            Log.d(tag, "WebSocket URL: $streamUrl")
+            if (!BuildConfig.TV_BENCH) {
+                Log.d(tag, "Normalized URL: $normalizedUrl")
+                Log.d(tag, "WebSocket URL: $streamUrl")
+            }
 
             if (canAttemptInPlaceSwitch) {
                 val escapedUrl = streamUrl
@@ -303,7 +308,7 @@ class PlayerController(
                 )
             }
         } catch (e: Exception) {
-            Log.e(tag, "Error playing stream", e)
+            if (!BuildConfig.TV_BENCH) Log.e(tag, "Error playing stream", e)
             serverProvider()?.addLog("Play error: ${e.message}")
             statusOverlay.visibility = View.GONE
             errorTextView.text = "Play error: ${e.message}"
