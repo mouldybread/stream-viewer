@@ -25,7 +25,7 @@ class LoginService(
             LoginEvents.loginSucceeded()
             return LoginResult.Success(token)
         }
-        limiter.recordFailure(peerAddress)
+        limiter.recordFailure(peerAddress, code ?: "")
         return LoginResult.Invalid
     }
 }

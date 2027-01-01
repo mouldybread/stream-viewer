@@ -73,4 +73,42 @@ class RateLimiterTest {
         }
         assertEquals(0, limiter.retryAfterSeconds("somebody-else"))
     }
+
+    private fun globallyBlocked() = limiter.retryAfterSeconds("someone-else") > 0
+
+    @Test
+    fun aStaleClientRepeatingOneWrongCodeCannotTripTheGlobalLimit() {
+        for (at in longArrayOf(0, 60, 180, 420, 900, 1860)) {
+            now = 1_000_000L + at * 1000
+            repeat(5) { limiter.recordFailure("ha", "111111") }
+            assertEquals(0, limiter.retryAfterSeconds("someone-else"))
+        }
+    }
+
+    @Test
+    fun theStaleClientStillLocksItselfOut() {
+        repeat(5) { limiter.recordFailure("ha", "111111") }
+        assertTrue(limiter.retryAfterSeconds("ha") > 0)
+    }
+
+    @Test
+    fun whitespaceVariantsCountAsTheSameCode() {
+        for (at in longArrayOf(0, 60, 180, 420)) {
+            now = 1_000_000L + at * 1000
+            listOf("111111", " 111111", "111 111", "111111\n", "1 1 1 1 1 1").forEach {
+                limiter.recordFailure("ha", it)
+            }
+        }
+        assertEquals(false, globallyBlocked())
+    }
+
+    @Test
+    fun differentWrongCodesStillCountGlobally() {
+        var guess = 0
+        for (at in longArrayOf(0, 60, 180, 420)) {
+            now = 1_000_000L + at * 1000
+            repeat(5) { limiter.recordFailure("attacker", "%06d".format(guess++)) }
+        }
+        assertTrue(globallyBlocked())
+    }
 }

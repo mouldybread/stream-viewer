@@ -51,6 +51,7 @@ The first version of the guard asked the rate limiter before it looked at the co
 
 - 5 wrong codes from one address lock that address for 60 seconds. Each further lockout doubles the wait, up to one hour.
 - 20 wrong codes within 10 minutes, from any addresses together, lock everyone who has no valid session. This includes a request with the right code.
+- An address that repeats its last wrong code counts towards its own lockout but not again towards the global limit. Without this, one script with a stale code (five tries per lockout, retried as each lockout ends) locked out every access-code client after about seven minutes. The limiter keeps only a SHA-256 hash of the last wrong code per address, with all whitespace removed first so small variations of the same code also count once. `RateLimiterTest` covers the timeline.
 - Counters live in memory and reset when the app restarts.
 
 An attacker can use the global limit to stop new sign-ins for a while. Sessions that already exist keep working, and so does the on-device screen, which does not use the network.

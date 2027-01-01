@@ -4,12 +4,17 @@ package com.tpn.streamviewer.security
  * Locks out an address after repeated wrong codes: 5 wrong codes lock it for 60 s, each further
  * lock doubles up to 3600 s. A global limit of 20 wrong codes in 10 minutes blocks every address
  * until the oldest of them ages out. The key is the socket peer address only.
+ *
+ * An address that repeats its last wrong code, such as a script with a stale code, still counts
+ * towards its own lockout but not towards the global limit: it is not a new guess, so one stale
+ * client cannot lock everyone out. Only a hash of the wrong code is kept.
  */
 class RateLimiter(private val clock: () -> Long = { System.currentTimeMillis() }) {
     private class Entry {
         var failures = 0
         var lockedUntil = 0L
         var lockSeconds = 0
+        var lastWrong: String? = null
     }
 
     private val lock = Any()
@@ -34,15 +39,21 @@ class RateLimiter(private val clock: () -> Long = { System.currentTimeMillis() }
         if (waitMs <= 0L) 0 else ((waitMs + 999L) / 1000L).toInt()
     }
 
-    fun recordFailure(address: String) {
+    /** [code] is the wrong code that was sent; null counts as a new guess every time. */
+    fun recordFailure(address: String, code: String? = null) {
         synchronized(lock) {
             val now = clock()
             pruneGlobal(now)
-            globalFailures.addLast(now)
-            while (globalFailures.size > GLOBAL_LIMIT * 2) {
-                globalFailures.removeFirst()
+            val wrongHash = code?.let { hash(it.filterNot(Char::isWhitespace)) }
+            val previous = entries[address]
+            if (wrongHash == null || previous == null || wrongHash != previous.lastWrong) {
+                globalFailures.addLast(now)
+                while (globalFailures.size > GLOBAL_LIMIT * 2) {
+                    globalFailures.removeFirst()
+                }
             }
-            val entry = entries.getOrPut(address) { Entry() }
+            val entry = previous ?: Entry().also { entries[address] = it }
+            entry.lastWrong = wrongHash
             entry.failures++
             if (entry.failures >= PER_ADDRESS_LIMIT) {
                 entry.failures = 0
@@ -62,6 +73,11 @@ class RateLimiter(private val clock: () -> Long = { System.currentTimeMillis() }
             entries.remove(address)
         }
     }
+
+    private fun hash(value: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun pruneGlobal(now: Long) {
         while (globalFailures.isNotEmpty() && now - globalFailures.first() >= GLOBAL_WINDOW_MS) {
