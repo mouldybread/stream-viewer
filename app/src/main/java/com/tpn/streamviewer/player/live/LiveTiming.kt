@@ -57,13 +57,13 @@ internal class LiveTiming {
         outputAt = now
     }
 
-    @Synchronized fun overflow(depth: Int, age: Long, bytes: Int, incoming: Int) {
+    @Synchronized fun overflow(depth: Int, age: Long, bytes: Int, incoming: Int, depthLimit: Int, expired: Boolean) {
         lastDepth = depth.toLong()
         lastAge = age
         lastBytes = bytes.toLong() + incoming
-        limit = (if (depth >= LiveQueue.MAX_DEPTH && incoming > 0) 1L else 0L) or
+        limit = (if (depth >= depthLimit && incoming > 0) 1L else 0L) or
             (if (lastBytes > LiveQueue.MAX_BYTES) 2L else 0L) or
-            (if (age > LiveQueue.MAX_AGE_MS) 4L else 0L)
+            (if (expired) 4L else 0L)
     }
 
     @Synchronized fun sample(now: Long): Map<String, Long> {
