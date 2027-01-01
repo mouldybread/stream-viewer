@@ -14,6 +14,15 @@ data class PlaybackMetrics(
     val codec: String? = null,
     val transport: String? = null,
     val liveEdgeLagMs: Long? = null,
+    val decoder: String? = null,
+    val firstFrameMs: Long? = null,
+    val firstMotionMs: Long? = null,
+    val maxFrameGapMs: Long? = null,
+    val bufferedMs: Long? = null,
+    val queueBytes: Int? = null,
+    val queueDepth: Int? = null,
+    val queueAgeMs: Long? = null,
+    val queueOverflows: Int? = null,
     val reconnects: Int = 0
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
@@ -26,6 +35,15 @@ data class PlaybackMetrics(
         "codec" to codec,
         "transport" to transport,
         "liveEdgeLagMs" to liveEdgeLagMs,
+        "decoder" to decoder,
+        "firstFrameMs" to firstFrameMs,
+        "firstMotionMs" to firstMotionMs,
+        "maxFrameGapMs" to maxFrameGapMs,
+        "bufferedMs" to bufferedMs,
+        "queueBytes" to queueBytes,
+        "queueDepth" to queueDepth,
+        "queueAgeMs" to queueAgeMs,
+        "queueOverflows" to queueOverflows,
         "reconnects" to reconnects
     )
 

@@ -34,6 +34,12 @@ License 2.0 (`LICENSE`), with three fixes that no Media3 release had when it was
    seek became an RTSP PLAY request. On a camera with audio served by go2rtc the picture then
    stayed on its first frame.
 
+4. **Bounded TCP reception** (local, not an upstream fix). Each track permits at most 4 MiB,
+   4096 packets or 3 seconds of backlog. The shared RTSP receiver never waits for capacity.
+   Exceeding a bound clears the queue and fails the loader with an IOException, so playback
+   reconnects instead of feeding damaged frames. Each source owns its own `RtpBacklog`;
+   closing it drops pending data and wakes waiting readers before releasing the player.
+
 `src/test/.../StreamViewerPatchesTest.java` covers wrap-around and the seek decision, including
 disabled audio and a missing selected sample. Device checks still cover the actual player.
 
@@ -48,6 +54,10 @@ offer Media3 updates while this module exists). The module can go when a stable 
 - the seek fix: in `RtspMediaPeriod.seekToUs`, `requestedSeekPositionUs = positionUs` comes after
   the `seekInsideBufferUs` check, not before it (true from 1.12.0-rc02);
 - the turned-off track fix: `seekInsideBufferUs` skips tracks that are not loading.
+
+Before removing this module, also provide equivalent bounded TCP reception and migrate
+the app's `setRtpBacklog` and metrics calls. To reproduce, apply the patch with
+`patch -p1 < /path/to/stream-viewer.patch` in a clean upstream `libraries/exoplayer_rtsp/src/main`.
 
 Then:
 

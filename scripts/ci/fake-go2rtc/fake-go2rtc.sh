@@ -114,6 +114,8 @@ start() {
     rm -f "$DIR"/*.log "$DIR"/*.pid
     : > "$DIR/events.log"
     cat > "$DIR/mediamtx.yml" <<EOF
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
 rtmp: no
 hls: no
 webrtc: no

@@ -16,8 +16,6 @@
 package androidx.media3.exoplayer.rtsp;
 
 import static com.google.common.base.Preconditions.checkState;
-import static java.lang.Math.min;
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
 import android.net.Uri;
 import androidx.annotation.Nullable;
@@ -26,8 +24,7 @@ import androidx.media3.common.util.Util;
 import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.exoplayer.rtsp.RtspMessageChannel.InterleavedBinaryDataListener;
-import java.util.Arrays;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.io.IOException;
 
 /** An {@link RtpDataChannel} that transfers received data in-memory. */
 /* package */ final class TransferRtpDataChannel extends BaseDataSource
@@ -36,10 +33,10 @@ import java.util.concurrent.LinkedBlockingQueue;
   private static final String DEFAULT_TCP_TRANSPORT_FORMAT =
       "RTP/AVP/TCP;unicast;interleaved=%d-%d";
 
-  private final LinkedBlockingQueue<byte[]> packetQueue;
+  // Stream Viewer patch: bounded per-track queue, including partial reads.
+  private final RtpBacklog.Queue packetQueue;
   private final long pollTimeoutMs;
 
-  private byte[] unreadData;
   private int channelNumber;
 
   /**
@@ -48,11 +45,10 @@ import java.util.concurrent.LinkedBlockingQueue;
    * @param pollTimeoutMs The number of milliseconds which {@link #read} waits for a packet to be
    *     available. After the time has expired, {@link C#RESULT_END_OF_INPUT} is returned.
    */
-  public TransferRtpDataChannel(long pollTimeoutMs) {
+  public TransferRtpDataChannel(long pollTimeoutMs, RtpBacklog backlog) {
     super(/* isNetwork= */ true);
     this.pollTimeoutMs = pollTimeoutMs;
-    packetQueue = new LinkedBlockingQueue<>();
-    unreadData = new byte[0];
+    packetQueue = backlog.track();
     channelNumber = C.INDEX_UNSET;
   }
 
@@ -85,7 +81,9 @@ import java.util.concurrent.LinkedBlockingQueue;
   }
 
   @Override
-  public void close() {}
+  public void close() {
+    packetQueue.close();
+  }
 
   @Nullable
   @Override
@@ -94,42 +92,17 @@ import java.util.concurrent.LinkedBlockingQueue;
   }
 
   @Override
-  public int read(byte[] buffer, int offset, int length) {
-    if (length == 0) {
-      return 0;
-    }
-
-    int bytesRead = 0;
-    int bytesToRead = min(length, unreadData.length);
-    System.arraycopy(unreadData, /* srcPos= */ 0, buffer, offset, bytesToRead);
-    bytesRead += bytesToRead;
-    unreadData = Arrays.copyOfRange(unreadData, bytesToRead, unreadData.length);
-
-    if (bytesRead == length) {
-      return bytesRead;
-    }
-
-    @Nullable byte[] data;
+  public int read(byte[] buffer, int offset, int length) throws IOException {
     try {
-      data = packetQueue.poll(pollTimeoutMs, MILLISECONDS);
-      if (data == null) {
-        return C.RESULT_END_OF_INPUT;
-      }
+      return packetQueue.read(buffer, offset, length, pollTimeoutMs);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       return C.RESULT_END_OF_INPUT;
     }
-
-    bytesToRead = min(length - bytesRead, data.length);
-    System.arraycopy(data, /* srcPos= */ 0, buffer, offset + bytesRead, bytesToRead);
-    if (bytesToRead < data.length) {
-      unreadData = Arrays.copyOfRange(data, bytesToRead, data.length);
-    }
-    return bytesRead + bytesToRead;
   }
 
   @Override
   public void onInterleavedBinaryDataReceived(byte[] data) {
-    packetQueue.add(data);
+    packetQueue.offer(data, System.nanoTime());
   }
 }

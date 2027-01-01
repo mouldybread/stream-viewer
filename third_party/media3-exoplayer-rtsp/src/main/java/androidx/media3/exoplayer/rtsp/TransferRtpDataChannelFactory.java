@@ -21,6 +21,8 @@ package androidx.media3.exoplayer.rtsp;
   private static final int INTERLEAVED_CHANNELS_PER_TRACK = 2;
 
   private final long timeoutMs;
+  // Stream Viewer patch: associate each channel with its source, never a global registry.
+  private final RtpBacklog backlog;
 
   /**
    * Creates a new instance.
@@ -29,12 +31,17 @@ package androidx.media3.exoplayer.rtsp;
    *     is treated as the end of input.
    */
   public TransferRtpDataChannelFactory(long timeoutMs) {
+    this(timeoutMs, new RtpBacklog());
+  }
+
+  TransferRtpDataChannelFactory(long timeoutMs, RtpBacklog backlog) {
     this.timeoutMs = timeoutMs;
+    this.backlog = backlog;
   }
 
   @Override
   public RtpDataChannel createAndOpenDataChannel(int trackId) {
-    TransferRtpDataChannel dataChannel = new TransferRtpDataChannel(timeoutMs);
+    TransferRtpDataChannel dataChannel = new TransferRtpDataChannel(timeoutMs, backlog);
     dataChannel.open(RtpUtils.getIncomingRtpDataSpec(trackId * INTERLEAVED_CHANNELS_PER_TRACK));
     return dataChannel;
   }

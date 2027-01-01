@@ -31,7 +31,7 @@ class NativePlayback(
     val selector = PlayerSelector(maxFailures = 1)
     private val media3 = Media3Player(context, surface)
 
-    private var active = false
+    @Volatile private var active = false
     private var lastRequest: PlayRequest? = null
 
     /** Set by the controller: play the current stream again after the native player gave up. */
@@ -59,12 +59,14 @@ class NativePlayback(
      */
     fun start(request: PlayRequest) {
         val keepLastFrame = active && surface.visibility == View.VISIBLE
+        if (!active) {
+            // Close the page's socket and timers only when leaving WebView.
+            webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
+        }
         lastRequest = request
         active = true
         state.webMetrics = PlaybackMetrics.NONE
         state.pageRecoveringSince = 0L
-        // Loading an empty page closes the stream page, with its socket and timers.
-        webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
         webView.visibility = View.GONE
         surface.visibility = View.VISIBLE
         if (keepLastFrame) {
@@ -88,16 +90,6 @@ class NativePlayback(
         media3.stop()
         surface.visibility = View.GONE
         webView.visibility = View.VISIBLE
-    }
-
-    /** The screen is going to the background: free the decoder but remember the stream. */
-    fun suspend() {
-        if (active) media3.stop()
-    }
-
-    fun resume() {
-        if (!active) return
-        lastRequest?.let { media3.start(it) }
     }
 
     fun release() {

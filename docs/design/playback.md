@@ -65,7 +65,7 @@ Only progress counts, not a track, a `playing` event or an initial time sample. 
 
 `GET /api/status` has `player` and `lowPower` (the saved settings) and `playback` (what the screen is doing):
 
-- While Media3 plays, `playback` carries its values: `player` (`media3`), `droppedFrames`, `fps`, `width`, `height`, `codec`, `transport` (`rtp-tcp`), `liveEdgeLagMs` and `reconnects`. `totalFrames` is `null`.
+- Media3 ticks sample actual output count and rate, largest inter-output gap, first frame and motion times, decoder name, buffered duration and the source's TCP packet count, unread bytes and oldest age. See `API.md` for the fields. A native-to-native switch never loads an empty page. The receive queue fails closed on overflow rather than splicing a partial frame into the stream.
 - While the WebView plays, the page reports `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport` (`webrtc` or `mse`), `liveEdgeLagMs` (MSE only) and `reconnects`, when they change and at least every few seconds. A value the page cannot measure is `null`. Until the first report after a start, only `player` is set.
 - While nothing plays, every value is `null` and `reconnects` is 0.
 
