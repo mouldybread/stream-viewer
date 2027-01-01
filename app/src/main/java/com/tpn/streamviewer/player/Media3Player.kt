@@ -258,16 +258,16 @@ internal class Media3Player(
     /**
      * The RTSP clock starts at 0 when the session starts, but the first frame that can be decoded
      * is the next keyframe, some time later. Left alone, that frame stays frozen until the clock
-     * reaches it, and the camera then plays that much behind live. Seeking to the frame's own
-     * time once moves the clock there; the frame is already buffered, so no RTSP request is sent.
+     * reaches it, and the camera then plays that much behind live. Seek only to a buffered
+     * millisecond at or after the first sample, never just before the sample queue begins.
      */
     private fun catchUp() {
         if (catchUpDone) return
         catchUpDone = true
         val player = exo ?: return
-        val targetMs = firstFramePtsUs.takeIf { it != C.TIME_UNSET }?.div(1000) ?: return
-        val behindMs = targetMs - player.currentPosition
-        if (behindMs < CATCH_UP_MIN_MS) return
+        val targetMs = BufferedCatchUp.targetMs(
+            firstFramePtsUs, player.currentPosition, player.bufferedPosition
+        ) ?: return
         PerfLog.event("catchUp", "fromMs=${player.currentPosition} toMs=$targetMs")
         catchUpSeeking = true
         player.seekTo(targetMs)
@@ -346,7 +346,6 @@ internal class Media3Player(
     companion object {
         const val MAX_START_FAILURES = 3
         private const val RTSP_TIMEOUT_MS = 5_000L
-        private const val CATCH_UP_MIN_MS = 100L
         private const val STALL_MS = 15_000L
         private const val TICK_MS = 2_000L
         private const val FIRST_FRAMES_LOGGED = 8

@@ -86,4 +86,44 @@ class LiveRtspTest {
             }
         }
     }
+
+    @Test(timeout = 5000)
+    fun closeWhileReadingPartialInterleavedPacketDoesNotDeliverIt() {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val session = LiveRtsp("rtsp://127.0.0.1:" + server.localPort + "/test")
+            val ready = java.util.concurrent.CountDownLatch(1)
+            var delivered = false
+            val worker = FutureTask {
+                runCatching { session.receive({ ready.countDown() }, { delivered = true }) }
+            }
+            Thread(worker).apply { isDaemon = true }.start()
+            server.accept().use { socket ->
+                socket.soTimeout = 1500
+                val input = socket.getInputStream().bufferedReader()
+                val output = DataOutputStream(socket.getOutputStream())
+                for (seq in 1..3) {
+                    while (input.readLine().isNotEmpty()) { /* consume request */ }
+                    val body = if (seq == 1) sdp else ""
+                    val setup = if (seq == 2) "Session: demo\r\nTransport: RTP/AVP/TCP;interleaved=0-1\r\n" else ""
+                    output.writeBytes("RTSP/1.0 200 OK\r\nCSeq: $seq\r\n${setup}Content-Length: ${body.length}\r\n\r\n$body")
+                }
+                output.write(byteArrayOf(36, 0, 0, 48, 1, 2))
+                assertTrue(ready.await(1, TimeUnit.SECONDS))
+                session.close()
+                session.close()
+                worker.get(1, TimeUnit.SECONDS)
+                assertFalse(delivered)
+                assertTrue(session.closed)
+            }
+        }
+    }
+
+    @Test
+    fun closeBeforeConnectIsTerminalAndHasNoCallbacks() {
+        val session = LiveRtsp("rtsp://127.0.0.1:1/test")
+        session.close()
+        assertThrows(IllegalStateException::class.java) {
+            session.receive({ fail("unexpected track") }, { fail("unexpected packet") })
+        }
+    }
 }

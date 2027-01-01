@@ -1,8 +1,12 @@
 package com.tpn.streamviewer.player.live
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.container.NalUnitUtil
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.ByteBuffer
+import java.util.Base64
 
 internal fun rtp(seq: Int, timestamp: Long, marker: Boolean, vararg payload: Int): ByteArray =
     ByteBuffer.allocate(12 + payload.size).apply {
@@ -17,6 +21,89 @@ internal fun rtp(seq: Int, timestamp: Long, marker: Boolean, vararg payload: Int
 class AccessUnitsTest {
     private val avc = RtpAssembler(VideoCodec.AVC, 96)
     private val hevc = RtpAssembler(VideoCodec.HEVC, 96)
+
+    @Test
+    fun hevcTimestampAndPacketSequenceBothWrapInALargePicture() {
+        val frame = ByteArray(60_000) { 42 }
+        repeat(24) { slice ->
+            val fu = when (slice) {
+                0 -> 0x93
+                23 -> 0x53
+                else -> 19
+            }
+            val packet = rtp(65530 + slice, 0xfffffff0, slice == 23, 98, 1, fu) + frame
+            val unit = hevc.accept(packet, slice.toLong())
+            if (slice != 23) assertNull(unit) else {
+                assertTrue(unit!!.key)
+                assertEquals(6 + 24 * frame.size, unit.data.size)
+            }
+        }
+        assertEquals(100_000L, hevc.accept(rtp(18, 8984, true, 2, 1, 5), 100)!!.ptsUs)
+        assertEquals(0L, hevc.dropped)
+    }
+
+    @Test
+    fun oversizedFragmentedUnitInvalidatesDependentPicturesButNotNextKeyframe() {
+        val payload = ByteArray(60_000)
+        repeat(36) { slice ->
+            val fu = if (slice == 0) 0x85 else if (slice == 35) 0x45 else 5
+            assertNull(avc.accept(rtp(slice, 0, slice == 35, 0x7c, fu) + payload, 0))
+        }
+        assertNull(avc.accept(rtp(36, 50, true, 0x41, 1), 1))
+        val key = avc.accept(rtp(37, 100, true, 0x65, 2), 2)!!
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0x65, 2), key.data)
+        assertEquals(2L, avc.dropped)
+    }
+
+    @Test
+    fun reorderedAndDiscontinuousPtsFollowTheLowDelayPolicyNotBFrameScheduling() {
+        val clock = VideoClock()
+        val normalized = listOf(0L, 12000L, 6000L, 6000L, 18000L, 2_000_000L, 2_006_000L)
+            .map(clock::normalize)
+        assertTrue(normalized.zipWithNext().all { (a, b) -> b > a })
+        for (index in listOf(2, 3, 5)) {
+            assertTrue(normalized[index] - normalized[index - 1] in 11L..12L)
+        }
+        assertTrue(normalized[6] - normalized[5] in 66666L..66667L)
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun newSpsAndPpsInTheNextRandomAccessPictureReachTheDecoderUnchanged() {
+        // Generated from solid colour, x264 baseline, 15 fps. Cropped sizes are not multiples of 16.
+        val configs = listOf("Z0LADNoFBn58BEAAAAMAQAAAB6PFCqg=", "Z0LAFtoCgL/lwEQAAAMABAAAAwB6PFi6gA==")
+        val pps = Base64.getDecoder().decode("aM4PyA==")
+        configs.forEachIndexed { i, encoded ->
+            val sps = Base64.getDecoder().decode(encoded)
+            val time = i * 90000L
+            assertNull(avc.accept(rtp(i * 3, time, false) + sps, time))
+            assertNull(avc.accept(rtp(i * 3 + 1, time, false) + pps, time))
+            val unit = avc.accept(rtp(i * 3 + 2, time, true, 0x65, 1), time)!!
+            val start = RtpAssembler.START_CODE
+            assertArrayEquals(start + sps + start + pps + start + byteArrayOf(0x65, 1), unit.data)
+            val size = NalUnitUtil.parseSpsNalUnit(unit.data, 4, sps.size + 4)
+            assertEquals(320 * (i + 1), size.width)
+            assertEquals(180 * (i + 1), size.height)
+        }
+    }
+
+    @Test
+    fun recoveringKeyReplacesAFullQueueAndAClosedQueueCannotBeReused() {
+        val queue = LiveQueue()
+        repeat(LiveQueue.MAX_DEPTH) {
+            assertTrue(queue.offer(AccessUnit(byteArrayOf(1), 0, it == 0, 10)))
+        }
+        val key = AccessUnit(byteArrayOf(2), 1, true, 20)
+        assertTrue(queue.offer(key))
+        assertEquals(LiveQueue.MAX_DEPTH.toLong(), queue.stats(20).dropped)
+        assertSame(key, queue.poll(20))
+        assertNull(queue.poll(20))
+        queue.close()
+        queue.close()
+        assertFalse(queue.offer(key))
+        assertNull(queue.poll(30))
+        assertTrue(LiveQueue().offer(key))
+    }
 
     @Test
     fun fragmentedAvcCrossesSequenceAndTimestampWrap() {
