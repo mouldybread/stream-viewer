@@ -9,7 +9,7 @@ enum class NewCodeResult { IGNORED, ARMED, REPLACED }
  *   so a launch that was interrupted before the user read the code shows it again.
  * - After that it opens only when the user asks for it.
  * - "New code" needs two presses within [CONFIRM_WINDOW_MS]. The second one replaces the code
- *   and ends every browser session.
+ *   ends every browser session and removes the API token.
  * - The screen closes itself after [IDLE_TIMEOUT_MS] without a key press, so the code is not left
  *   on a TV that is on all day.
  * - Nothing here keeps the code once the screen is closed.

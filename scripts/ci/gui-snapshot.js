@@ -99,6 +99,7 @@ function handle(req, res) {
     if (route === '/api/tour/status') return json(res, TOUR);
     if (route === '/api/burn-in/status') return json(res, BURN_IN);
     if (route === '/api/esphome/status') return json(res, ESPHOME_STATUS);
+    if (route === '/api/token') return json(res, { exists: true });
     if (route === '/api/health') return json(res, { status: 'ok' });
     if (route === '/api/logs') return send(res, 200, 'text/plain; charset=utf-8', '');
 

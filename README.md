@@ -19,7 +19,7 @@
 Use your android device to watch video streams from go2rtc. Control it from Home Assistant as a native ESPHome device, or through the web interface and the HTTP API. The APK in Releases is built by GitHub from the source code in this repository, signed and attested (see "Verifying the download").
 
 > [!CAUTION]
-> Every request to the web server needs a 6-digit access code, shown on the TV the first time the app starts (hold the select button on the remote to show it again). The server uses **plain HTTP**: the code and the sign-in cookie are not encrypted, so anyone who can watch your network can read them.
+> Every request to the web server needs a 6-digit access code, shown on the TV the first time the app starts (hold the select button on the remote to show it again). The server uses **plain HTTP**: the code, the API token and the sign-in cookie are not encrypted, so anyone who can watch your network can read them.
 >
 > ❌ **DO NOT** expose this app directly to the internet  
 > ❌ **DO NOT** port forward 9090 (or 6055 to 6074, the Home Assistant ports) to the internet  
@@ -77,7 +77,7 @@ The hash must match the `.sha256` file. See [docs/releasing.md](docs/releasing.m
 
 ## API Endpoints
 
-Every route except `/api/health` and `/api/login` needs the access code in an `X-Access-Code` header (or the session cookie from `/api/login`). [API.md](API.md) lists every route with its fields, status codes and `curl.exe` examples.
+Every route except `/api/health` and `/api/login` needs an API token in an `Authorization: Bearer` header, the access code in an `X-Access-Code` header, or the session cookie from `/api/login`. Make the token on the web page under **API Token**; it is the better choice for Home Assistant because wrong codes from other devices cannot lock it out. [API.md](API.md) lists every route with its fields, status codes and `curl.exe` examples.
 
 
 ## Intent Support

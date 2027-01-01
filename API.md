@@ -37,6 +37,11 @@ The server runs in a background service with a notification, so it answers when 
 - `GET /api/esphome/key` - Get the encryption key
 - `POST /api/esphome/regenerate-key` - Make a new key and disconnect every client
 
+### API token
+- `GET /api/token` - Whether an API token exists (never the token)
+- `POST /api/token/regenerate` - Make a new API token, replacing any old one
+- `POST /api/token/revoke` - Remove the API token
+
 ### System
 - `GET /api/health` - Health check (no code needed)
 - `POST /api/login`, `POST /api/logout` - Browser sign-in
@@ -46,14 +51,20 @@ The server runs in a background service with a notification, so it answers when 
 
 ## Access
 
-Every route except `GET /api/health` and `POST /api/login` needs the 6-digit access code. Send it in the `X-Access-Code` header, or sign in once with `POST /api/login` and keep the `sv_session` cookie. The code is shown on the TV (hold the select button on the remote).
+Every route except `GET /api/health` and `POST /api/login` needs one of these:
+
+- **API token (Home Assistant and scripts):** `Authorization: Bearer <token>`. Make the token on the web page (**API Token**, **Make token**) or with `POST /api/token/regenerate`. It is 64 hex characters, shown once; the device keeps only its hash. It is not rate limited, so it keeps working while wrong access codes have locked other clients out. A wrong token is 401 and never falls back to the access code.
+- **Access code:** the 6-digit code in the `X-Access-Code` header. The code is shown on the TV (hold the select button on the remote). Wrong codes are rate limited: five from one address lock that address, and twenty from any addresses within ten minutes lock every access-code client out until the window clears. An attacker on the network can keep that global lockout going for as long as they keep sending wrong codes; the API token and signed-in browsers are not affected.
+- **Browser session:** sign in once with `POST /api/login` and keep the `sv_session` cookie.
+
+**New code** on the TV replaces the code, ends every browser session and removes the API token.
 
 The examples use `curl.exe`, which is what Windows ships. In PowerShell, put JSON in single quotes and escape each inner double quote as `\"`.
 
 ## Requests and responses
 
 - Bodies are JSON, at most 64 KiB, and need a `Content-Length` header. Chunked bodies get 411.
-- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/settings`, `/api/burn-in/status`, `/api/discover`, `/api/esphome/status`, `/api/esphome/key`) return their data directly.
+- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/settings`, `/api/burn-in/status`, `/api/discover`, `/api/esphome/status`, `/api/esphome/key`, `/api/token`) return their data directly.
 - Fields must have the right type. A missing field or a wrong type is a 400 that names the field.
 
 | Status | Meaning |
@@ -61,13 +72,13 @@ The examples use `curl.exe`, which is what Windows ships. In PowerShell, put JSO
 | 200 | Done. |
 | 202 | Accepted but waiting: the Stream Viewer screen is not open, so the play or tour command is kept and runs when it opens. The body has `queued: true`. |
 | 400 | Bad JSON, a missing or wrong-typed field, a value that is not allowed, or a go2rtc address that is refused. |
-| 401 | No code, or a wrong code. |
+| 401 | No code, a wrong code, or a wrong or removed API token. |
 | 403 | Wrong `Host` or `Origin`. |
 | 404 | Unknown path, or an unknown camera id. |
 | 405 | The path exists but not for this method. The `Allow` header lists the methods that work. |
 | 411 | A body without `Content-Length`. |
 | 413 | A body over 64 KiB. |
-| 429 | Too many wrong codes. `Retry-After` gives the seconds to wait. |
+| 429 | Too many wrong codes. `Retry-After` gives the seconds to wait. Requests with the API token or a session cookie are not affected. |
 | 500 | A real failure, for example go2rtc cannot be reached or the camera list could not be saved. The message is generic. |
 
 A browser that opens a page without signing in is sent to `/login.html` (302).
@@ -360,6 +371,36 @@ Required fields: none
 curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/esphome/regenerate-key
 ```
 
+### GET /api/token
+
+Returns `{"exists": true}` or `{"exists": false}`. It never returns the token.
+
+Required fields: none
+
+```powershell
+curl.exe -H "Authorization: Bearer <TOKEN>" http://<DEVICE_IP>:9090/api/token
+```
+
+### POST /api/token/regenerate
+
+Makes a new API token and returns it in `token`. Any old token stops working at once. This is the only time the token is shown.
+
+Required fields: none
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/token/regenerate
+```
+
+### POST /api/token/revoke
+
+Removes the API token. Requests that send it get 401 from then on.
+
+Required fields: none
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/token/revoke
+```
+
 ## Launching a camera with an intent
 
 `com.tpn.streamviewer/.MainActivity` accepts the string extra `camera_name`. A launcher that sends the value as a number or a boolean (a camera named `1` or `true`) works too. The value is matched against the camera name or stream name, ignoring case, and can only select a camera that is already saved. Other extras are ignored.
@@ -378,4 +419,5 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
 - `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. Live replaces Media3 as the default. Send `{"player":"media3"}` to start with Media3 or `{"player":"webview"}` for WebView. A player that was saved earlier is kept.
 - New cameras from `POST /api/add-stream`, `POST /api/scan-cameras` and the web page's Discover Cameras use `webrtc` unless a protocol is given.
+- The API token is new: `Authorization: Bearer <token>`, with `GET /api/token`, `POST /api/token/regenerate` and `POST /api/token/revoke`. It is optional; `X-Access-Code` and the session cookie work as before. **New code** on the TV now also removes the token.
 - The `/api/esphome/` routes are new: `GET /api/esphome/status`, `POST /api/esphome/settings`, `GET /api/esphome/key` and `POST /api/esphome/regenerate-key`. They are additions; nothing was removed.

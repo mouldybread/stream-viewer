@@ -183,6 +183,21 @@ cp "$WORK/jar" "$WORK/jar.old"
 expect "sign-out" 200 "$(http -b "$WORK/jar" -c "$WORK/jar" -X POST "$BASE/api/logout")"
 expect "a signed-out cookie is refused" 401 "$(http -b "$WORK/jar.old" "$BASE/api/cameras")"
 
+# ---- API token ----
+expect "no token on a fresh install" 200 "$(http "${AUTH[@]}" "$BASE/api/token")"
+body_has "the token route says none exists" '"exists": *false'
+expect "a bearer token before one exists" 401 "$(http -H "Authorization: Bearer $(printf 'f%.0s' $(seq 64))" "$BASE/api/cameras")"
+expect "make a token" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/token/regenerate")"
+TOKEN=$(grep -Eo '"token": *"[0-9a-f]{64}"' "$WORK/body" | grep -Eo '[0-9a-f]{64}' || true)
+if [ -n "$TOKEN" ]; then pass "the new token is 64 hex characters"; else fail "no token in the answer"; fi
+echo "::add-mask::$TOKEN"
+BEARER=(-H "Authorization: Bearer $TOKEN")
+expect "the token works" 200 "$(http "${BEARER[@]}" "$BASE/api/cameras")"
+expect "the token route with the token" 200 "$(http "${BEARER[@]}" "$BASE/api/token")"
+body_has "the token route never returns the token" '^\{"exists": *true\}$'
+expect "a wrong token with the right code is refused" 401 "$(http -H "Authorization: Bearer $(printf 'e%.0s' $(seq 64))" "${AUTH[@]}" "$BASE/api/cameras")"
+if adb logcat -d | grep -q "$TOKEN"; then fail "the token is in logcat"; else pass "the token is not in logcat"; fi
+
 # ---- routes ----
 CAMERAS='[{"name":"SmokeOne","streamName":"smoke1"},{"name":"SmokeTwo","streamName":"smoke2"}]'
 expect "save two cameras" 200 "$(http "${AUTH[@]}" -X POST "${JSON[@]}" -d "$CAMERAS" "$BASE/api/cameras")"
@@ -257,6 +272,11 @@ if grep -qi '^retry-after:' "$WORK/lock"; then
 else
     fail "the lockout has no Retry-After header"
 fi
+
+# ---- the token during the lockout (the address above is locked now) ----
+expect "the token still works during the lockout" 200 "$(http "${BEARER[@]}" "$BASE/api/cameras")"
+expect "remove the token" 200 "$(http "${BEARER[@]}" -X POST "$BASE/api/token/revoke")"
+expect "a removed token is refused" 401 "$(http "${BEARER[@]}" "$BASE/api/cameras")"
 
 # ---- crashes ----
 if adb logcat -d -b crash | grep -q "Process: $PKG"; then

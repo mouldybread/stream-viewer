@@ -21,7 +21,7 @@ The server controls what a TV shows and can make the app fetch from a go2rtc add
 3. **Body size (POST).** A request with `Transfer-Encoding` gets `411`. An invalid `Content-Length` gets `400`. More than 64 KiB gets `413`. A POST with no `Content-Length` counts as an empty body, so body-less calls from curl and Home Assistant keep working.
 4. **Origin (POST).** If `Origin` (or `Referer` when there is no `Origin`) is present, it must name this server. Otherwise `403`. Requests with neither header, such as curl, are not affected and still need the code.
 5. **Open routes.** `GET /api/health`, `GET /login.html`, `GET /login.js`, `GET /style.css` and `POST /api/login` need no code.
-6. **Session cookie.** A valid cookie is accepted at once, before the rate limiter is looked at.
+6. **Session cookie, then API token.** A valid cookie is accepted at once, before the rate limiter is looked at. Then an `Authorization: Bearer` header is checked against the API token: a match is accepted, anything else gets `401` without looking at the access code or the rate limiter. Other `Authorization` schemes are ignored.
 7. **Rate limit, then access code.** An address that is locked out gets `429` with `Retry-After`. Otherwise the `X-Access-Code` header is compared. A wrong code counts as a failure and gets `401`.
 8. **Nothing valid.** A browser asking for `/` is redirected to `/login.html`. Everything else gets `401`.
 
@@ -32,7 +32,16 @@ Forwarding headers such as `X-Forwarded-For` are never read. The address used fo
 - The code is six digits from `SecureRandom`, created the first time it is needed. It is compared in constant time.
 - It is kept in its own preferences file, `remote_access` (keys `access_code`, `session_hashes` and `code_acknowledged`), so it can be left out of backups. A debug build can read it with `run-as` for smoke tests.
 - Logging in with `POST /api/login` returns a 256-bit random token in the `sv_session` cookie (`HttpOnly`, `SameSite=Strict`). Only the SHA-256 hash of each token is stored, at most 20 of them. The oldest is dropped first.
-- Replacing the code removes every session.
+- Replacing the code removes every session and the API token.
+
+## API token
+
+- Optional, for Home Assistant and scripts. There is none until one is made on the web page or with `POST /api/token/regenerate`.
+- 256 bits from `SecureRandom`, sent as 64 hex characters in `Authorization: Bearer <token>`. Only its SHA-256 hash is stored, under `api_token_hash` in `remote_access`, so it is excluded from backup with the code. The page shows a new token once and cannot show it again.
+- It skips the rate limiter, because it cannot be guessed. This is why it exists: the global limit (twenty wrong codes from any addresses in ten minutes) locks out every access-code client, and an attacker on the network can keep that going for as long as they keep sending wrong codes. A wrong token is not counted as a failure.
+- One token at a time. Replacing it or removing it takes effect on the next request. **New code** on the TV removes it, so whoever knew the old code cannot keep a way in through a token made with it.
+- Any signed-in client can make, replace or remove the token, the same as the ESPHome key.
+- The token is never logged, never put in a message, and returned only by `POST /api/token/regenerate`. The web page holds it only until Hide, a new action or leaving the page.
 
 ### Why a valid cookie skips the rate limiter
 
@@ -70,7 +79,7 @@ Responses carry `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-T
 
 - The first time the app starts, the screen opens by itself. It counts as seen once it has been closed, so an interrupted first launch shows it again.
 - Afterwards, hold the remote's select button for about a second.
-- **New code** needs a second press within 5 seconds. It replaces the code and signs out every browser and script.
+- **New code** needs a second press within 5 seconds. It replaces the code, signs out every browser and script, and removes the API token.
 - Back closes it. It also closes by itself after 2 minutes without a key press.
 - The code is never shown on the idle display, in a notification or in logs.
 
@@ -100,4 +109,4 @@ The server uses plain HTTP, and a 6-digit code behind a rate limit does not stop
 
 ## Tests
 
-JVM unit tests cover the access code, the rate limiter, the guard (including the session-before-limiter order), the login service, the address policy, camera input rules, the on-device screen rules and the backup files. The Node tests cover the web page. CI runs both. Nothing here replaces trying it on a TV: sign in from a browser, send a command with the header from Home Assistant, trigger a lockout, replace the code on the TV, and check that playback still starts.
+JVM unit tests cover the access code, the API token, the rate limiter, the guard (including the session-before-limiter order and the token during lockouts), the login service, the address policy, camera input rules, the on-device screen rules and the backup files. The Node tests cover the web page. CI runs both. Nothing here replaces trying it on a TV: sign in from a browser, send a command with the header from Home Assistant, trigger a lockout, replace the code on the TV, and check that playback still starts.

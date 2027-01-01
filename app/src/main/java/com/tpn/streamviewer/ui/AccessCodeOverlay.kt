@@ -192,7 +192,7 @@ class AccessCodeOverlay(
 
     private fun refreshButton() {
         newCodeButton.text = if (screen.isArmed()) {
-            "Press again to replace the code and sign out every browser"
+            "Press again to replace the code, sign out every browser and remove the API token"
         } else {
             "New code"
         }

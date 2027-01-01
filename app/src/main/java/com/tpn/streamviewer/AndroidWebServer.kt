@@ -12,6 +12,7 @@ import com.tpn.streamviewer.esphome.entities.HomeBackend
 import com.tpn.streamviewer.net.DeviceAddresses
 import com.tpn.streamviewer.player.PlaybackMetrics
 import com.tpn.streamviewer.security.AccessControl
+import com.tpn.streamviewer.security.ApiToken
 import com.tpn.streamviewer.security.GuardResult
 import com.tpn.streamviewer.security.LoginService
 import com.tpn.streamviewer.security.PrefsSecretStore
@@ -35,6 +36,7 @@ import com.tpn.streamviewer.server.ServerState
 import com.tpn.streamviewer.server.SettingsHandlers
 import com.tpn.streamviewer.server.StreamHandlers
 import com.tpn.streamviewer.server.StreamPage
+import com.tpn.streamviewer.server.TokenHandlers
 import com.tpn.streamviewer.server.TourHandlers
 import fi.iki.elonen.NanoHTTPD
 import org.json.JSONObject
@@ -65,13 +67,15 @@ class AndroidWebServer(
 
     private val secrets = PrefsSecretStore(context)
     private val access = AccessControl(secrets)
+    private val apiToken = ApiToken(secrets)
     private val limiter = RateLimiter()
     private val guard = RequestGuard(access, limiter, port, {
         if (BuildConfig.TV_BENCH) emptySet() else DeviceAddresses.get()
-    })
+    }, apiToken = apiToken)
     private val urlPolicy = UrlPolicy({ state.go2rtcServerUrl })
 
     private val authHandlers = AuthHandlers(LoginService(access, limiter), access, logs)
+    private val tokenHandlers = TokenHandlers(apiToken, logs)
     private val cameraHandlers = CameraHandlers(logs, cameras)
     private val streamHandlers = StreamHandlers(state, logs, urlPolicy, onStreamConfig, onStop)
     private val tourHandlers = TourHandlers(state, logs, cameras, onTourStart, onTourStop)
@@ -233,6 +237,10 @@ class AndroidWebServer(
             "POST /api/esphome/settings" -> esphomeHandlers.handleSetSettings(session)
             "GET /api/esphome/key" -> esphomeHandlers.handleGetKey()
             "POST /api/esphome/regenerate-key" -> esphomeHandlers.handleRegenerateKey()
+
+            "GET /api/token" -> tokenHandlers.handleGetStatus()
+            "POST /api/token/regenerate" -> tokenHandlers.handleRegenerate()
+            "POST /api/token/revoke" -> tokenHandlers.handleRevoke()
 
             else -> Responses.error(Response.Status.NOT_FOUND, "Not found")
         }

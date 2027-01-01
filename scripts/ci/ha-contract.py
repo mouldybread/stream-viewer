@@ -2,7 +2,7 @@
 """Replays the Home Assistant guide and the API.md curl examples against the route table.
 
 It checks, without a device, that every documented call uses a route the server has, with the
-right method, the access-code header and the required body fields. Only the standard library is used.
+right method, an Authorization or access-code header and the required body fields. Only the standard library is used.
 """
 import json
 import re
@@ -70,8 +70,8 @@ def check_call(origin, method, path, headers, body, routes, doc):
     if route not in routes:
         fail(f"{origin}: {method} {path} is not a route")
         return
-    if route not in PUBLIC and "x-access-code" not in headers and "cookie" not in headers:
-        fail(f"{origin}: {method} {path} sends no X-Access-Code header")
+    if route not in PUBLIC and not ({"x-access-code", "authorization", "cookie"} & set(headers)):
+        fail(f"{origin}: {method} {path} sends no Authorization or X-Access-Code header")
     section = doc.get(route)
     if section is None:
         fail(f"{origin}: {method} {pattern(path)} is not documented in API.md")
@@ -197,7 +197,8 @@ def check_home_assistant(routes, doc):
             if not match:
                 fail(f"{origin}: unexpected URL")
                 continue
-            headers = {"x-access-code": "x"} if "X-Access-Code:" in rest.split("sensor:")[0] else {}
+            head = rest.split("sensor:")[0]
+            headers = {"x-access-code": "x"} if ("X-Access-Code:" in head or "Authorization:" in head) else {}
             check_call(origin, "GET", match.group(1), headers, None, routes, doc)
 
     defined = set(commands)

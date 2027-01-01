@@ -55,4 +55,11 @@ class ApiRoutesTest {
         assertNull(ApiRoutes.allowedMethods("/api/esphome"))
         assertNull(ApiRoutes.allowedMethods("/api/esphome/status/"))
     }
+
+    @Test
+    fun theTokenRoutesHaveTheirMethods() {
+        assertEquals(setOf("GET"), ApiRoutes.allowedMethods("/api/token"))
+        assertEquals(setOf("POST"), ApiRoutes.allowedMethods("/api/token/regenerate"))
+        assertEquals(setOf("POST"), ApiRoutes.allowedMethods("/api/token/revoke"))
+    }
 }
