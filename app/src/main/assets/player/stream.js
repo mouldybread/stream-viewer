@@ -204,7 +204,10 @@
         var reconnects = 0;
         var decodeErrors = 0;
         var waitCount = 0;
-        var lastT = -1;
+        var pageToken = config.token || 0;
+        var progress = 0;
+        var lastT = null;
+        var lastRendered = null;
         var lastProgressAt = 0;
         var lastHeartbeatAt = 0;
         var lastMetricsAt = 0;
@@ -220,7 +223,10 @@
         function bridge(name, arg) {
             try {
                 var android = env.bridge;
-                if (android && typeof android[name] === 'function') { if (arg === undefined) android[name](); else android[name](arg); }
+                if (android && typeof android[name] === 'function') {
+                    if (arg === undefined) android[name](pageToken);
+                    else android[name](arg, pageToken);
+                }
             } catch (e) {
                 log('Bridge ' + name + ' failed: ' + e.message);
             }
@@ -341,7 +347,9 @@
             teardown();
             setState('connecting');
             setStatus('Connecting...');
-            lastT = -1;
+            lastT = null;
+            lastQuality = null;
+            lastRendered = null;
             lastProgressAt = env.now();
             dropWindow = null;
             // The previous decoder needs a moment to release before a new one is created.
@@ -370,6 +378,8 @@
         function markPlaying() {
             if (state === 'stopped' || state === 'idle' || state === 'backoff') return;
             if (state === 'playing') return;
+            timers.cancel('webrtc');
+            decodeErrors = 0;
             setState('playing');
             backoff.reset();
             lastProgressAt = env.now();
@@ -445,6 +455,11 @@
             }
             resetMedia();
             mode = null;
+            setState('connecting');
+            lastT = null;
+            lastRendered = null;
+            lastQuality = null;
+            lastProgressAt = env.now();
             setStatus('Trying MSE...');
             startMse(token);
         }
@@ -452,7 +467,7 @@
         async function startWebrtc(token) {
             timers.after('webrtc', WEBRTC_TIMEOUT_MS, function () {
                 if (token !== generation) return;
-                if (mode === null) onWebrtcUnavailable(token, 'timed out');
+                if (state === 'connecting') onWebrtcUnavailable(token, 'timed out');
             });
             try {
                 setStatus('Negotiating WebRTC...');
@@ -516,8 +531,9 @@
 
         function onWebrtcTrack(token, event) {
             mode = 'webrtc';
-            timers.cancel('webrtc');
             video.srcObject = event.streams[0];
+            lastT = video.currentTime;
+            lastRendered = renderedNow();
             try {
                 var receivers = pc && pc.getReceivers ? pc.getReceivers() : [];
                 var params = receivers.length ? receivers[0].getParameters() : null;
@@ -606,6 +622,7 @@
 
         function onMseCodec(token, value) {
             mode = 'mse';
+            lastT = video.currentTime;
             codecName = codecFromMime(value);
             if (mediaSource && env.isTypeSupported(value)) {
                 sourceBuffer = mediaSource.addSourceBuffer(value);
@@ -720,25 +737,42 @@
             }
         }
 
+        function renderedNow() {
+            var q = qualityNow();
+            return q ? q.totalVideoFrames - q.droppedVideoFrames : null;
+        }
+
         function tick() {
             var token = generation;
             var now = env.now();
             if (state !== 'playing' && state !== 'connecting') return;
 
             var t = video.currentTime;
-            if (Math.abs(t - lastT) > 0.05) {
+            // WebRTC's clock can run on an empty track. Prefer presented frames there.
+            var rendered = mode === 'webrtc' ? renderedNow() : null;
+            var moved = rendered !== null && lastRendered !== null
+                ? rendered > lastRendered : lastT !== null && t > lastT + 0.05;
+            lastRendered = rendered;
+            if (mode !== null && !video.paused && !video.seeking && moved) {
                 lastT = t;
+                progress++;
                 lastProgressAt = now;
-                if (state === 'connecting' && mode !== null && !video.paused) markPlaying();
+                markPlaying();
+            } else if (lastT === null || video.paused || t < lastT) {
+                lastT = t;
             }
 
             if (state === 'playing') {
                 if (mode === 'mse' && video.buffered && video.buffered.length) {
                     var end = video.buffered.end(video.buffered.length - 1);
-                    if (end - t > LIVE_EDGE_MAX_LAG_S) video.currentTime = end - 0.5;
+                    if (!video.seeking && end - t > LIVE_EDGE_MAX_LAG_S) {
+                        video.currentTime = end - 0.5;
+                        lastT = end - 0.5;
+                    }
                 }
                 if (now - lastProgressAt > STALL_MS) {
-                    fail(token, 'no playback progress for ' + Math.round((now - lastProgressAt) / 1000) + 's');
+                    if (mode === 'webrtc') onWebrtcUnavailable(token, 'stalled');
+                    else fail(token, 'no playback progress for ' + Math.round((now - lastProgressAt) / 1000) + 's');
                     return;
                 }
                 if (now - lastHeartbeatAt >= HEARTBEAT_MS && now - lastProgressAt < 6000) {
@@ -770,10 +804,6 @@
             }
         }
 
-        video.addEventListener('playing', function () {
-            decodeErrors = 0;
-            markPlaying();
-        });
         video.addEventListener('waiting', function () {
             waitCount++;
         });
@@ -792,9 +822,11 @@
                 backoff.reset();
                 begin('start');
             },
-            switchStream: function (url, name) {
+            switchStream: function (url, name, token) {
                 streamUrl = url;
                 streamName = name;
+                pageToken = token || 0;
+                progress = 0;
                 backoff.reset();
                 reconnects = 0;
                 if (state === 'stopped') timers.every('tick', TICK_MS, tick);
@@ -809,6 +841,7 @@
             },
             getState: function () { return state; },
             getMode: function () { return mode; },
+            progress: function () { return progress; },
             getTimerNames: function () { return timers.names(); },
             collectMetrics: collectMetrics,
             waitCount: function () { return waitCount; }
@@ -844,9 +877,9 @@
                 log: function (message) { win.console.log(message); }
             }, config);
 
-            win.switchStream = function (url, name) {
+            win.switchStream = function (url, name, token) {
                 try {
-                    return controller.switchStream(url, name);
+                    return controller.switchStream(url, name, token);
                 } catch (e) {
                     win.console.log('[STREAM] switchStream failed: ' + e.message);
                     return false;
@@ -857,15 +890,6 @@
             };
             win.addEventListener('beforeunload', function () {
                 controller.stop();
-            });
-            win.document.addEventListener('visibilitychange', function () {
-                if (win.document.hidden && video.paused) {
-                    try {
-                        video.play();
-                    } catch (e) {
-                        win.console.log('[STREAM] resume failed: ' + e.message);
-                    }
-                }
             });
             win.SVStreamController = controller;
             controller.start();

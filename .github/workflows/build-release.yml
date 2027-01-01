@@ -163,7 +163,7 @@ jobs:
           set -euo pipefail
           args=()
           if [ -n "$VERSION_ARG" ]; then args+=("$VERSION_ARG"); fi
-          bash ./gradlew --stacktrace ${args[@]+"${args[@]}"} :app:testDebugUnitTest
+          bash ./gradlew --stacktrace ${args[@]+"${args[@]}"} :app:testDebugUnitTest :media3-exoplayer-rtsp:testDebugUnitTest
 
       - name: Decode the keystore
         env:

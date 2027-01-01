@@ -118,7 +118,7 @@ jobs:
           echo "ESPHOME_INTEROP=1" >> "$GITHUB_ENV"
 
       - name: Unit tests
-        run: bash ./gradlew --stacktrace :app:testDebugUnitTest
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest :media3-exoplayer-rtsp:testDebugUnitTest
 
       - name: Assemble debug
         run: bash ./gradlew --stacktrace :app:assembleDebug

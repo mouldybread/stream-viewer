@@ -1,4 +1,3 @@
-diff -ru java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
 --- a/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
 +++ b/java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java
 @@ -336,7 +336,8 @@
@@ -11,16 +10,15 @@ diff -ru java/androidx/media3/exoplayer/rtsp/reader/RtpH265Reader.java java/andr
        if (packetSequenceNumber != expectedSequenceNumber) {
          isCurrentAccessUnitCorrupted = true;
          Log.w(
-diff -ru java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
 --- a/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
 +++ b/java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java
 @@ -17,8 +17,6 @@
  package androidx.media3.exoplayer.rtsp;
- 
+
  import static java.lang.Math.abs;
 -import static java.lang.Math.max;
 -import static java.lang.Math.min;
- 
+
  import androidx.annotation.GuardedBy;
  import androidx.annotation.Nullable;
 @@ -176,21 +174,9 @@
@@ -49,15 +47,14 @@ diff -ru java/androidx/media3/exoplayer/rtsp/RtpPacketReorderingQueue.java java/
 +    return (short) (sequenceNumber - previousSequenceNumber);
    }
  }
-diff -ru java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
 --- a/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
 +++ b/java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java
 @@ -286,9 +286,13 @@
      }
- 
+
      discardBuffer(positionUs, /* toKeyframe= */ false);
 -    requestedSeekPositionUs = positionUs;
- 
+
 +    // Stream Viewer patch (as in Media3 1.12.0-rc02 and main): requestedSeekPositionUs is only set
 +    // for seeks that need an RTSP PLAY. Set before an in-buffer seek, it was never cleared (only a
 +    // PLAY response clears it), so getBufferedPositionUs() stayed at the seek position and the
@@ -67,23 +64,45 @@ diff -ru java/androidx/media3/exoplayer/rtsp/RtspMediaPeriod.java java/androidx/
        switch (rtspClient.getState()) {
          case RtspClient.RTSP_STATE_READY:
            // PLAY request is sent, yet to receive the response. requestedSeekPositionUs stores the
-@@ -312,6 +316,7 @@
+@@ -308,7 +312,13 @@
+       }
+     }
+
+-    if (seekInsideBufferUs(positionUs)) {
++    requestedSeekPositionUs =
++        BufferedSeek.request(
++            positionUs,
++            rtspLoaderWrappers.size(),
++            i -> rtspLoaderWrappers.get(i).canceled,
++            i -> rtspLoaderWrappers.get(i).sampleQueue.seekTo(positionUs, loadingFinished));
++    if (requestedSeekPositionUs == C.TIME_UNSET) {
        return positionUs;
      }
- 
-+    requestedSeekPositionUs = positionUs;
-     pendingSeekPositionUs = positionUs;
- 
-     if (loadingFinished) {
-@@ -460,6 +465,11 @@
+
+@@ -458,14 +468,20 @@
+    * @param positionUs The seek position in microseconds.
+    * @return Whether the in-buffer seek was successful for all loading RTSP tracks.
     */
-   private boolean seekInsideBufferUs(long positionUs) {
-     for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
-+      // Stream Viewer patch: a track that is not selected (audio, which the app turns off) never
-+      // gets samples, so checking it fails every in-buffer seek and sends an RTSP PLAY instead.
-+      if (rtspLoaderWrappers.get(i).canceled) {
-+        continue;
-+      }
-       SampleQueue sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
-       if (!sampleQueue.seekTo(positionUs, /* allowTimeBeyondBuffer= */ loadingFinished)) {
-         return false;
+-  private boolean seekInsideBufferUs(long positionUs) {
+-    for (int i = 0; i < rtspLoaderWrappers.size(); i++) {
+-      SampleQueue sampleQueue = rtspLoaderWrappers.get(i).sampleQueue;
+-      if (!sampleQueue.seekTo(positionUs, /* allowTimeBeyondBuffer= */ loadingFinished)) {
+-        return false;
++  // Stream Viewer patch: disabled audio never gets samples. Only selected tracks can force PLAY.
++  static final class BufferedSeek {
++    interface TrackCheck {
++      boolean test(int index);
++    }
++
++    static long request(long positionUs, int count, TrackCheck canceled, TrackCheck seek) {
++      for (int i = 0; i < count; i++) {
++        if (!canceled.test(i) && !seek.test(i)) {
++          return positionUs;
++        }
+       }
++      return C.TIME_UNSET;
+     }
+-    return true;
+   }
+
+   private void maybeSetupTracks() {

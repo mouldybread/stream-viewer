@@ -12,6 +12,22 @@ import org.junit.Test;
 
 public final class StreamViewerPatchesTest {
 
+  @Test
+  public void bufferedSeekDoesNotPinBufferPositionOrTouchDisabledAudio() {
+    assertEquals(
+        androidx.media3.common.C.TIME_UNSET,
+        RtspMediaPeriod.BufferedSeek.request(
+            450000, 2, i -> i == 0, i -> {
+              assertEquals(1, i);
+              return true;
+            }));
+  }
+
+  @Test
+  public void missingSelectedSamplesStillRequestPlay() {
+    assertEquals(450000, RtspMediaPeriod.BufferedSeek.request(450000, 2, i -> false, i -> i == 0));
+  }
+
   private static RtpPacket packet(int sequenceNumber) {
     return new RtpPacket.Builder()
         .setSequenceNumber(sequenceNumber)

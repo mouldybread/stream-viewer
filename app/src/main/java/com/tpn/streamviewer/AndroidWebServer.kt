@@ -245,7 +245,7 @@ class AndroidWebServer(
         return newFixedLengthResponse(Response.Status.OK, "text/plain", logsText)
     }
 
-    fun getStreamHtml(streamUrl: String, streamName: String, protocol: String): String {
-        return streamPage.getStreamHtml(streamUrl, streamName, protocol)
+    fun getStreamHtml(streamUrl: String, streamName: String, protocol: String, token: Int): String {
+        return streamPage.getStreamHtml(streamUrl, streamName, protocol, token)
     }
 }

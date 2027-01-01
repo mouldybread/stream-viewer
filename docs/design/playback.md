@@ -19,7 +19,7 @@ The saved `player` is set with `POST /api/settings` (or the settings screen when
 2. If the preferred player is Media3 and it failed for this camera in the last 30 minutes, the camera uses the WebView.
 3. The WebView is never skipped, so every camera always has a player.
 
-One exhausted start sequence of Media3 counts as one failure. A start sequence is 3 failed tries in a row, 5 s and 10 s apart (the shared backoff). A stall of more than 15 s in buffering counts as a failure too, and so does a picture that stops: once Media3 is playing, no new frame for 5 s is a failure (`frozen`), whatever the player state. After a failure the controller plays the same stream again and the selector sends it to the WebView. After 30 minutes the next start of that camera tries Media3 again. A picture from Media3 clears its failures.
+One exhausted start sequence of Media3 counts as one failure. A start sequence is 3 failed tries in a row, 5 s and 10 s apart (the shared backoff). A stall of more than 15 s in buffering counts as a failure too, and so does a picture that stops: once Media3 is playing, no new frame for 5 s is a failure (`frozen`), whatever the player state. After a failure the controller plays the same stream again and the selector sends it to the WebView. After 30 minutes the next start of that camera tries Media3 again. Media3 shows the first picture immediately, but resets its retry budget only after three or more distinct frame timestamps spanning at least 5 seconds without a freeze.
 
 ## Layers on the screen
 
@@ -31,7 +31,7 @@ One exhausted start sequence of Media3 counts as one failure. A start sequence i
 - The RTSP clock starts at 0, but the first frame that can be decoded is the next keyframe, which can be up to one keyframe interval later. Right after that frame is drawn, Media3 seeks once to its time (only when it is at least 100 ms ahead). The frame is already buffered, so no RTSP request is sent; without the seek, the frame would stay frozen until the clock caught up, and the camera would play that much behind live. The in-buffer seek needs two fixes in Media3's RTSP code that 1.11.x lacks (without them the player stalls after the seek), so the app uses a patched copy of the RTSP module: `third_party/media3-exoplayer-rtsp`, whose README says why and when to drop it.
 - Stopping Media3 hides the `SurfaceView` and shows the WebView. `PlaybackStopper`, the launch-intent path and the WebView play path all do this through `PlayerController.cancelPendingWork()` or `NativePlayback.stop()`.
 - A burn-in blank is a blank page in the WebView. `BurnInController` stops Media3 first so the blank is what shows; the restore plays the stream again.
-- `onPause` frees the decoder (`NativePlayback.suspend()`) and `onResume` starts the same stream again.
+- Pause and burn-in blank independently block playback. Both cancel delayed starts, watchdogs and tour timers, invalidate the WebView generation, and release the decoder. The last requested camera (including a debounced switch) starts when both blocks lift. Stop clears it. An active tour resumes with a full dwell interval.
 
 ## The stream page
 
@@ -56,6 +56,8 @@ The page tries WebRTC first unless the camera's protocol is `mse`. These end Web
 The SDP offer keeps Constrained Baseline H.264 (`profile-level-id` starting `42e0`) and removes the other H.264 payloads, including their `rtcp-fb` and RTX lines, but only when the offer has a baseline payload. The MSE request lists the first supported H.264 profile and H.265 when the device decodes it. There is no audio codec in it.
 
 ### Watchdog
+
+Only progress counts, not a track, a `playing` event or an initial time sample. WebRTC uses non-dropped frames when available, otherwise forward media time. Its 10 s deadline remains armed until motion. Automatic mode also switches to MSE on later stalls, while forced WebRTC retries WebRTC. Android samples the page's progress counter rather than counting MSE catch-up seeks as motion. Each page and in-place switch tags bridge calls with its request generation.
 
 `StreamHealthMonitor` stays as the last resort. While the page says it is connecting or backing off, the watchdog waits, for up to 3 minutes, so the two do not tear down the same stream. After that, or when the page reports nothing, the watchdog reloads the page with its own backoff (5, 10, 20, 40, 80 s).
 

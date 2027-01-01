@@ -28,7 +28,7 @@ class StreamHealthMonitor(
     private val streamTimeout = 15000L // 15 seconds
     private var streamHealthCheckActive = false
     private var streamHealthGeneration = 0
-    private var lastVideoTime = -1.0
+    private var lastProgress = 0L
     private var lastProgressAt = 0L
     private val healthCheckIntervalMs = 5000L
 
@@ -66,7 +66,7 @@ class StreamHealthMonitor(
 
         streamHealthCheckActive = true
         state.lastStreamActivity = System.currentTimeMillis()
-        lastVideoTime = -1.0
+        lastProgress = 0L
         lastProgressAt = state.lastStreamActivity
         val myGeneration = ++streamHealthGeneration
 
@@ -88,21 +88,21 @@ class StreamHealthMonitor(
 
                         recoverWithBackoff()
                     } else if (state.currentStreamName.isNotEmpty() && !state.pendingPlayRequest && !isBurnInBlankActive()) {
-                        // Independent progress check: heartbeats can lie, currentTime cannot
+                        // Raw currentTime includes our own live-edge jumps. Only count motion.
                         webView.evaluateJavascript(
-                            "(function(){var v=document.querySelector('video');return v?v.currentTime:-1;})()"
+                            "window.SVStreamController && window.SVStreamController.progress()"
                         ) { result ->
                             if (myGeneration != streamHealthGeneration || !streamHealthCheckActive) {
                                 return@evaluateJavascript
                             }
-                            val t = result?.toDoubleOrNull() ?: -1.0
+                            val t = result?.toLongOrNull() ?: 0L
                             val checked = System.currentTimeMillis()
-                            if (t > lastVideoTime + 0.05 || t < lastVideoTime - 1.0) {
-                                lastVideoTime = t
+                            if (t > lastProgress) {
+                                lastProgress = t
                                 lastProgressAt = checked
-                                if (t > 0.0) onPlaybackMoving()
+                                onPlaybackMoving()
                             } else if (checked - lastProgressAt > streamTimeout && !state.pendingPlayRequest && !pageIsRecovering(checked)) {
-                                Log.w(tag, "No currentTime progress for ${checked - lastProgressAt}ms (t=$t)")
+                                Log.w(tag, "No playback progress for ${checked - lastProgressAt}ms (t=$t)")
                                 serverProvider()?.addLog("Watchdog: playback stuck at t=$t for ${(checked - lastProgressAt) / 1000}s - reloading")
                                 recoverWithBackoff()
                             }

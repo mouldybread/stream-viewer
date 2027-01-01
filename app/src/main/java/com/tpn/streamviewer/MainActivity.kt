@@ -328,9 +328,9 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         try {
+            player.suspendPlayback()
             webView.onPause()
             webView.pauseTimers()
-            player.suspendPlayback()
         } catch (e: Exception) {
             Log.e(tag, "Error in onPause", e)
         }

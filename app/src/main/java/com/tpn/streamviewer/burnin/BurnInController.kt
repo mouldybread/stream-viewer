@@ -98,7 +98,7 @@ class BurnInController(
 
         activity.runOnUiThread {
             // A native picture is on its own layer: stop it so the WebView, blanked below, is what shows.
-            player.stopNative()
+            player.beginBlank()
             webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
         }
 
@@ -118,11 +118,7 @@ class BurnInController(
         serverProvider()?.addLog("Burn-in protection: Display restored")
 
         activity.runOnUiThread {
-            if (state.currentStreamName.isNotEmpty() && state.currentGo2rtcUrl.isNotEmpty()) {
-                player.playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
-            } else {
-                placeholder.show()
-            }
+            if (!player.endBlank()) placeholder.show()
         }
     }
 

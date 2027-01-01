@@ -131,6 +131,14 @@ function setup(config = {}, options = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+function msePicture(t) {
+    t.sources.at(-1).listeners.sourceopen();
+    t.sockets.at(-1).message(JSON.stringify({ type: 'mse', value: 'video/mp4; codecs="avc1.640029"' }));
+    t.video.emit('playing');
+    t.video.currentTime += 1;
+    t.clock.advance(1000);
+}
+
 // ---- pure helpers ------------------------------------------------------------------------
 
 test('backoff steps are 5, 10, 20, 40, 80 s and then stay at 80 s; reset starts over', () => {
@@ -240,7 +248,7 @@ test('a picture resets the backoff', () => {
     assert.strictEqual(t.sockets.length, 3);
 
     t.sockets[2].open();
-    t.video.emit('playing');
+    msePicture(t);
     assert.strictEqual(t.controller.getState(), 'playing');
 
     t.sockets[2].drop();
@@ -307,9 +315,7 @@ test('the stream stalling for 10 seconds restarts it through the backoff', () =>
     t.controller.start();
     t.clock.advance(300);
     t.sockets[0].open();
-    t.video.currentTime = 1;
-    t.video.emit('playing');
-    t.clock.advance(1000);
+    msePicture(t);
     assert.strictEqual(t.controller.getState(), 'playing');
     t.clock.advance(12000);
     assert.strictEqual(t.controller.getState(), 'backoff');
@@ -428,6 +434,8 @@ test('a picture between two decode errors clears the count', async () => {
     t.peers[1].ontrack({ streams: [{ getTracks: () => [] }] });
     t.video.error = null;
     t.video.emit('playing');
+    t.video.currentTime = 1;
+    t.clock.advance(1000);
     t.video.error = { code: 3, message: 'MEDIA_ERR_DECODE' };
     t.video.emit('error');
     assert.strictEqual(t.sources.length, 0, 'still a plain failure');
@@ -451,7 +459,7 @@ test('a later playing event does not bring the status text back', () => {
     t.controller.start();
     t.clock.advance(300);
     t.sockets[0].open();
-    t.video.emit('playing');
+    msePicture(t);
     assert.strictEqual(t.status.style.display, 'none');
     t.clock.advance(3000);
     t.video.emit('playing');
@@ -465,7 +473,7 @@ test('the status text comes back when the stream drops', () => {
     t.controller.start();
     t.clock.advance(300);
     t.sockets[0].open();
-    t.video.emit('playing');
+    msePicture(t);
     t.sockets[0].drop();
     assert.strictEqual(t.status.style.display, '');
     assert.match(t.status.textContent, /Reconnecting in 5s/);
@@ -476,7 +484,7 @@ test('the heartbeat is sent every 5 seconds while the picture moves, and stalls 
     t.controller.start();
     t.clock.advance(300);
     t.sockets[0].open();
-    t.video.emit('playing');
+    msePicture(t);
     for (let i = 1; i <= 12; i++) {
         t.video.currentTime = i;
         t.clock.advance(1000);
@@ -492,7 +500,7 @@ test('the page reports its state to the app', () => {
     t.controller.start();
     t.clock.advance(300);
     t.sockets[0].open();
-    t.video.emit('playing');
+    msePicture(t);
     t.sockets[0].drop();
     const states = t.bridgeCalls.filter((c) => c[0] === 'state').map((c) => c[1]);
     assert.deepStrictEqual(states, ['connecting', 'playing', 'backoff']);
@@ -543,7 +551,7 @@ test('metrics are sent to the app on a change, not every second', () => {
     t.controller.start();
     t.clock.advance(300);
     t.sockets[0].open();
-    t.video.emit('playing');
+    msePicture(t);
     for (let i = 1; i <= 20; i++) {
         t.video.currentTime = i;
         t.clock.advance(1000);
@@ -569,6 +577,54 @@ test('a high share of dropped frames over WebRTC falls back to MSE', async () =>
         t.clock.advance(1000);
     }
     assert.strictEqual(t.sources.length, 1, 'fell back to MSE');
+});
+
+for (const forceWebRTC of [false, true]) {
+    test('an empty WebRTC track and playing event never prove motion, forced=' + forceWebRTC, () => {
+        const t = setup({ forceWebRTC });
+        t.controller.start();
+        t.clock.advance(300);
+        t.sockets[0].open();
+        t.peers[0].ontrack({ streams: [{ getTracks: () => [] }] });
+        t.video.emit('playing');
+        t.clock.advance(1000);
+        assert.strictEqual(t.controller.getState(), 'connecting');
+        t.video.quality = { totalVideoFrames: 0, droppedVideoFrames: 0 };
+        t.clock.advance(1000);
+        t.video.currentTime = 5;
+        t.clock.advance(8000);
+        assert.strictEqual(t.controller.progress(), 0);
+        assert.strictEqual(t.sources.length, forceWebRTC ? 0 : 1);
+        assert.strictEqual(t.controller.getState(), forceWebRTC ? 'backoff' : 'connecting');
+    });
+}
+
+test('WebRTC motion disarms startup timeout, a later stall still falls back', () => {
+    const t = setup();
+    t.controller.start();
+    t.clock.advance(300);
+    t.sockets[0].open();
+    t.peers[0].ontrack({ streams: [{ getTracks: () => [] }] });
+    t.video.currentTime = 1;
+    t.clock.advance(10000);
+    assert.strictEqual(t.controller.getState(), 'playing');
+    t.clock.advance(2000);
+    assert.strictEqual(t.sources.length, 1);
+    assert.strictEqual(t.controller.getState(), 'connecting');
+});
+
+test('MSE catch-up seeks do not advance Android progress or prevent stall recovery', () => {
+    const t = setup({ forceMSE: true });
+    t.controller.start();
+    t.clock.advance(300);
+    t.sockets[0].open();
+    msePicture(t);
+    t.video.buffered = { length: 1, end: () => t.video.currentTime + 4 };
+    t.clock.advance(11000);
+    assert.ok(t.video.currentTime > 10);
+    assert.strictEqual(t.controller.progress(), 1);
+    assert.strictEqual(t.controller.getState(), 'backoff');
+    assert.strictEqual(t.peers.length, 0);
 });
 
 // ---- boot --------------------------------------------------------------------------------

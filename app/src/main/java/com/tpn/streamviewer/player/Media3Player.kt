@@ -24,7 +24,7 @@ import com.tpn.streamviewer.supervisor.Backoff
  *
  * A failed start or a dropped stream is retried with the shared backoff (5, 10, 20 s). After
  * [MAX_START_FAILURES] failures in a row the player reports [PlayerPhase.FAILED] and stops, so the
- * owner can fall back to another player. Seeing a picture resets the count.
+ * owner can fall back to another player. Only sustained motion resets the count.
  *
  * All methods run on the main thread. [metrics] may be called from any thread: it returns a
  * snapshot that is refreshed on the main thread.
@@ -46,6 +46,7 @@ class Media3Player(
     private var request: PlayRequest? = null
     private var phase = PlayerPhase.IDLE
     private var failures = 0
+    private var motion = MotionWindow()
     private var reconnects = 0
     private var droppedFrames = 0L
     private var bufferingSince = 0L
@@ -78,7 +79,7 @@ class Media3Player(
             } else if (FrameWatchdog.isFrozen(phase, lastFrameAtMs, SystemClock.elapsedRealtime()) && exo != null) {
                 handleFailure("frozen")
             }
-            main.postDelayed(this, TICK_MS)
+            if (request != null && phase != PlayerPhase.FAILED) main.postDelayed(this, TICK_MS)
         }
     }
 
@@ -183,12 +184,15 @@ class Media3Player(
         firstFramePtsUs = C.TIME_UNSET
         catchUpDone = false
         catchUpSeeking = false
+        val attempt = MotionWindow()
+        motion = attempt
         // Called on the playback thread for every frame sent to the surface. Logs the first frames
         // of a session and any gap between frames above FRAME_GAP_LOG_MS; nothing else per frame.
         player.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
             val n = ++framesReleased
             if (n == 1) firstFramePtsUs = presentationTimeUs
             lastFrameAtMs = SystemClock.elapsedRealtime()
+            attempt.frame(lastFrameAtMs, presentationTimeUs)
             val gapMs = if (lastReleaseNs != 0L) (releaseTimeNs - lastReleaseNs) / 1_000_000 else 0L
             lastReleaseNs = releaseTimeNs
             if (n <= FIRST_FRAMES_LOGGED) {
@@ -256,8 +260,6 @@ class Media3Player(
     private fun onPicture() {
         bufferingSince = 0L
         if (phase != PlayerPhase.PLAYING) {
-            failures = 0
-            backoff.reset()
             setPhase(PlayerPhase.PLAYING)
         }
         refreshMetrics()
@@ -268,6 +270,10 @@ class Media3Player(
         PerfLog.event("failure", "reason=$reason")
         closePlayer()
         bufferingSince = 0L
+        if (motion.stable) {
+            failures = 0
+            backoff.reset()
+        }
         failures++
         reconnects++
         if (failures >= MAX_START_FAILURES) {

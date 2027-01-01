@@ -40,21 +40,17 @@ class PlayerController(
     private val reloadHandler = Handler(Looper.getMainLooper())
     private var scheduledReloadRunnable: Runnable? = null
 
-    // True between onPause and the next onResume, so only a real return to the foreground replays.
-    private var suspended = false
+    private val gate = state.gate
+    val canPlay get() = gate.allowed
+    var onAvailabilityChanged: (() -> Unit)? = null
 
     private val health = StreamHealthMonitor(webView, state, serverProvider, isBurnInBlankActive) {
         recoverWithFullReload()
     }
 
-    init {
-        // After the native player gives up on a camera the same stream is played again, and the
-        // selector then sends it to the WebView.
-        native.onFailed = { recoverWithFullReload() }
-    }
-
     fun recoverWithFullReload() {
-        playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
+        val intent = gate.latest ?: return
+        if (gate.allowed) playStream(intent.go2rtcUrl, intent.streamName, intent.protocol, forceFullReload = true)
     }
 
     /**
@@ -71,17 +67,23 @@ class PlayerController(
 
     /** The four lines handleIntent ran before starting a camera. */
     fun cancelPendingWork() {
-        health.stop()
-        scheduledReloadRunnable?.let { reloadHandler.removeCallbacks(it) }
-        scheduledPlayRunnable?.let { playStreamHandler.removeCallbacks(it) }
-        state.pendingPlayRequest = false
+        cancelScheduledPlayAndReload()
         native.stop()
     }
 
     /** The first two lines of MainActivity.onDestroy. */
     fun cancelScheduledPlayAndReload() {
+        gate.request(null)
+        cancelTimers()
+    }
+
+    private fun cancelTimers() {
+        health.stop()
         scheduledPlayRunnable?.let { playStreamHandler.removeCallbacks(it) }
         scheduledReloadRunnable?.let { reloadHandler.removeCallbacks(it) }
+        scheduledPlayRunnable = null
+        scheduledReloadRunnable = null
+        state.pendingPlayRequest = false
     }
 
     fun stopHealthMonitoring() {
@@ -89,16 +91,19 @@ class PlayerController(
     }
 
     /** Burn-in blank: the native picture must go too, the WebView page is blanked by the caller. */
-    fun stopNative() {
+    fun beginBlank() {
+        gate.blank(true)
+        cancelTimers()
+        onAvailabilityChanged?.invoke()
         native.stop()
+        statusOverlay.visibility = View.GONE
     }
 
-    fun suspendNative() {
-        native.suspend()
-    }
-
-    fun resumeNative() {
-        native.resume()
+    fun endBlank(): Boolean {
+        gate.blank(false)
+        onAvailabilityChanged?.invoke()
+        recoverWithFullReload()
+        return gate.latest != null
     }
 
     /**
@@ -107,9 +112,14 @@ class PlayerController(
      * [resumePlayback] replays.
      */
     fun suspendPlayback() {
-        suspended = true
-        health.stop()
-        native.suspend()
+        gate.pause(true)
+        cancelTimers()
+        onAvailabilityChanged?.invoke()
+        if (!native.isActive && gate.latest != null && !isBurnInBlankActive()) {
+            webView.stopLoading()
+            webView.loadUrl("about:blank")
+        }
+        native.stop()
     }
 
     /**
@@ -119,10 +129,10 @@ class PlayerController(
      * is the first resume after startup (no pause came before it).
      */
     fun resumePlayback() {
-        if (!suspended) return
-        suspended = false
-        if (state.currentStreamName.isEmpty() || isBurnInBlankActive()) return
-        playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
+        if (gate.allowed) return
+        gate.pause(false)
+        onAvailabilityChanged?.invoke()
+        recoverWithFullReload()
     }
 
     fun releaseNative() {
@@ -148,8 +158,11 @@ class PlayerController(
         forceFullReload: Boolean = false
     ) {
         PerfLog.input(streamName, "forceFullReload=$forceFullReload")
-        // Cancel any pending switch that hasn't executed yet (debounce)
-        scheduledPlayRunnable?.let { playStreamHandler.removeCallbacks(it) }
+        val needsReload = forceFullReload || state.pendingPlayRequest
+        gate.request(PlayRequest(go2rtcUrl, streamName, protocol))
+        cancelTimers()
+        if (!gate.allowed) return
+        val token = gate.generation
 
         val now = System.currentTimeMillis()
         val timeSinceLast = now - lastPlayTriggerTime
@@ -160,12 +173,12 @@ class PlayerController(
             Log.d(tag, "Throttling rapid switch request by ${waitTime}ms to protect hardware decoder")
 
             val scheduledRunnable = Runnable {
-                executePlayStream(go2rtcUrl, streamName, protocol, forceFullReload)
+                if (gate.owns(token)) executePlayStream(go2rtcUrl, streamName, protocol, needsReload)
             }
             scheduledPlayRunnable = scheduledRunnable
             playStreamHandler.postDelayed(scheduledRunnable, waitTime)
         } else {
-            executePlayStream(go2rtcUrl, streamName, protocol, forceFullReload)
+            executePlayStream(go2rtcUrl, streamName, protocol, needsReload)
         }
     }
 
@@ -180,7 +193,8 @@ class PlayerController(
         // CACHE OLD STATE FOR EVALUATION BEFORE OVERWRITING
         val isFirstLoad = state.currentStreamName.isEmpty()
         val sameProtocol = protocol == state.currentProtocol
-        val canAttemptInPlaceSwitch = !forceFullReload && !isFirstLoad && sameProtocol && !state.pendingPlayRequest
+        val token = gate.generation
+        val canAttemptInPlaceSwitch = !forceFullReload && !isFirstLoad && sameProtocol && !native.isActive
 
         // STATE UPDATED IMMEDIATELY TO PREVENT RACE CONDITIONS ON ERROR INTERCEPTS
         state.currentGo2rtcUrl = go2rtcUrl
@@ -209,11 +223,13 @@ class PlayerController(
                 scheduledReloadRunnable?.let { reloadHandler.removeCallbacks(it) }
                 state.pendingPlayRequest = false
                 Log.d(tag, "Playing with the native player")
+                native.onFailed = { if (gate.owns(token)) recoverWithFullReload() }
                 native.start(PlayRequest(go2rtcUrl, streamName, protocol, native.lowPower()))
                 return
             }
             // Not native: make sure the WebView is the visible layer again.
             native.stop()
+            gate.openWeb(token)
 
             var normalizedUrl = go2rtcUrl.trim().trimEnd('/')
 
@@ -244,8 +260,9 @@ class PlayerController(
                 Log.d(tag, "Dispatching in-place stream switch")
 
                 webView.evaluateJavascript(
-                    "(function(){ if (typeof switchStream === 'function') { return switchStream('$escapedUrl', '$escapedName'); } return null; })();"
+                    "(function(){ if (typeof switchStream === 'function') { return switchStream('$escapedUrl', '$escapedName', $token); } return null; })();"
                 ) { result ->
+                    if (!gate.owns(token)) return@evaluateJavascript
                     if (result == "true") {
                         Log.d(tag, "In-place stream switch succeeded")
                         state.lastStreamActivity = System.currentTimeMillis()
@@ -293,6 +310,7 @@ class PlayerController(
         scheduledReloadRunnable?.let { reloadHandler.removeCallbacks(it) }
 
         state.pendingPlayRequest = true
+        val token = gate.generation
 
         webView.evaluateJavascript(
             "(function(){ if (window.stopStream) { window.stopStream(); } var v = document.querySelector('video'); if (v) { v.pause(); v.src = ''; v.srcObject = null; } })();",
@@ -303,7 +321,8 @@ class PlayerController(
 
         val reloadRunnable = Runnable {
             // Note: State is now updated in executePlayStream, before this runnable
-            val html = serverProvider()?.getStreamHtml(streamUrl, streamName, protocol) ?: ""
+            if (!gate.owns(token)) return@Runnable
+            val html = serverProvider()?.getStreamHtml(streamUrl, streamName, protocol, token) ?: ""
 
             if (html.isBlank()) {
                 Log.e(tag, "Generated stream HTML was blank")
