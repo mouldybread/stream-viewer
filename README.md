@@ -115,7 +115,7 @@ There are two ways to connect to Home Assistant. They can be used together.
 
 Without the signing variables (`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` and a keystore file) the release build is unsigned. The version comes from the git tag; `./gradlew printVersion` shows it. Releases are described in [docs/releasing.md](docs/releasing.md).
 
-Run the unit tests with `./gradlew :app:testDebugUnitTest`. Pull requests also run the web tests, the API contract check, CodeQL and emulator tests on Android TV images (see [docs/design/emulator-tests.md](docs/design/emulator-tests.md)).
+Run the unit tests with `bash gradlew :app:testDebugUnitTest :media3-exoplayer-rtsp:testDebugUnitTest`. Pull requests into main also run the web tests, the API contract check, CodeQL, synthetic H.264/H.265 decode checks and emulator tests on Android TV images. See [emulator tests and the disposable-emulator Live comparison](docs/design/emulator-tests.md#comparing-live-and-media3) for setup, metrics and limitations.
 
 ## Documentation
 

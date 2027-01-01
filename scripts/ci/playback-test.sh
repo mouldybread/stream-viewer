@@ -8,6 +8,7 @@
 # reaches the host as 10.0.2.2, a private address, so the app accepts it. The Media3 player reads
 # RTSP; the WebView player reads a WebSocket that the fake go2rtc refuses. Scenarios:
 #   - Media3 plays a camera, reports h264, stops, and the RTSP session closes,
+#   - Live produces moving output, respects a low-power source and fails over to Media3,
 #   - a tour switches cameras and never holds more than one RTSP session at a time,
 #   - an unplugged camera: Media3 retries with the 5 and 10 second backoff, gives up, the WebView
 #     takes over, and the switch is in the log,
@@ -49,6 +50,55 @@ scenario_play_stop() {
     fi
     http "${AUTH[@]}" "$BASE/api/status" > /dev/null
     expect "nothing is playing after stop" false "$(json playing)"
+}
+
+# Wait for idle: the API can acknowledge play before the screen has switched.
+live_stop() {
+    expect "stop Live scenario" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+    wait_until 20 status_is playback.player null || fail "player did not return to idle"
+}
+
+live_output() { # expected RTSP path (logical stream stays cam1)
+    local frames
+    : > "$EVENTS"
+    expect "play cam1 with Live" 200 "$(play cam1)"
+    if wait_until 60 native_motion live cam1 1; then
+        frames=$(json playback.totalFrames)
+        if wait_until 30 native_motion live cam1 "$frames"; then
+            pass "Live output advanced from $frames to $(json playback.totalFrames) on $1"
+        else
+            fail "Live output stopped or the selected player changed"
+        fi
+    else
+        fail "no Live motion for cam1 via $1 (actual: $(json playback.player))"
+    fi
+    wait_until 15 events_have "open $1" || fail "missing RTSP reader for $1"
+    live_stop
+    wait_until 20 events_have "close $1" || fail "reader did not close on $1"
+    expect "only the selected source opened" 1 "$(count_events open)"
+    expect "one reader closed" 1 "$(count_events close)"
+}
+
+scenario_live() {
+    local cameras='[{"name":"PlayOne","streamName":"cam1","lowPowerStreamName":"cam2"}]'
+    live_stop
+    expect "choose Live" 200 "$(post_json /api/settings '{"player":"live","lowPower":false}')"
+    live_output cam1
+    expect "assign alternate source" 200 "$(post_json /api/cameras "$cameras")"
+    expect "enable low power" 200 "$(post_json /api/settings '{"lowPower":true}')"
+    live_output cam2
+    expect "disable low power" 200 "$(post_json /api/settings '{"lowPower":false}')"
+    expect "restore cameras" 200 "$(post_json /api/cameras "$CAMERAS")"
+    expect "request absent RTSP stream" 200 "$(play missing)"
+    if wait_until 45 status_is playback.player media3; then
+        expect "fallback keeps logical stream" missing "$(json streamName)"
+        expect "fallback keeps saved Live player" live "$(json player)"
+        wait_log 'Live failed for missing, using media3' 15 || fail "missing Live fallback event"
+    else
+        fail "Live did not hand off to Media3"
+    fi
+    live_stop
+    expect "restore Media3" 200 "$(post_json /api/settings '{"player":"media3","lowPower":false}')"
 }
 
 # ---- scenario: a tour over two cameras, one RTSP session at a time ----
@@ -322,6 +372,7 @@ scenario_webview_backoff() {
 prepare_app "$APK"
 
 scenario "play and stop" scenario_play_stop
+scenario "Live motion, low power and fallback" scenario_live
 scenario "tour" scenario_tour
 scenario "unplugged camera" scenario_unplugged
 
